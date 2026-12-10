@@ -975,6 +975,8 @@ func initKubernetes(nodes model.KubeNodes, masterRecovery bool) {
 		os.RunCommandOn("sudo mkdir -p /root/.kube", firstMasterNode.IP, true)
 		os.RunCommandOn("sudo cp /etc/kubernetes/admin.conf /root/.kube/config", firstMasterNode.IP, true)
 		os.RunCommandOn("sudo chown $(id -u):$(id -g) /root/.kube/config", firstMasterNode.IP, true)
+		fmt.Println("Waiting for the Kubernetes API endpoint to become ready")
+		os.RunCommandOn(`for i in $(seq 1 60); do kubectl --request-timeout=3s get --raw=/readyz >/dev/null 2>&1 && exit 0; sleep 2; done; echo "Kubernetes API endpoint did not become ready within the retry limit" >&2; exit 1`, firstMasterNode.IP, false)
 		util.StartSpinner(fmt.Sprintf("Applying calico config \"%s\" with version", getCalicoVersion()))
 		os.RunCommandOn(fmt.Sprintf("mkdir -p %s", path.GetTKubeTmpDir(firstMasterNode.IP)), firstMasterNode.IP, true)
 		var calicoUrl string

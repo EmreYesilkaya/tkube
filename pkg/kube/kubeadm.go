@@ -211,7 +211,7 @@ func createKubeadmKubeletCfg(kubeVersion string, dc model.DeploymentConfig) (kc 
 	if kubeSemVer.GreaterThanOrEqual(kube124Ver) {
 		kc.ContainerLogMaxFiles, _ = strconv.Atoi(dc.Docker.Daemon.LogOpts.MaxFile)
 		kc.ContainerLogMaxSize = strings.ReplaceAll(dc.Docker.Daemon.LogOpts.MaxSize, "m", "Mi")
-		kc.ContainerLogMaxSize = strings.ReplaceAll(dc.Docker.Daemon.LogOpts.MaxSize, "g", "Gi")
+		kc.ContainerLogMaxSize = strings.ReplaceAll(kc.ContainerLogMaxSize, "g", "Gi")
 	}
 	return kc
 }
