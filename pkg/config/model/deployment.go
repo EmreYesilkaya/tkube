@@ -16,6 +16,7 @@ type DeploymentConfig struct {
 	CentOS      CentOS     `yaml:"centOS,omitempty"`
 	Packages    []string   `yaml:"packages"`
 	Keepalived  KeepAliveD `yaml:"keepalived"`
+	Longhorn    Longhorn   `yaml:"longhorn"`
 	Containerd  ContainerD `yaml:"containerd"`
 	Docker      Docker     `yaml:"docker"`
 	Etcd        Etcd       `yaml:"etcd"`
@@ -49,6 +50,12 @@ type KeepAliveD struct {
 	VirtualRouterId int    `yaml:"virtualRouterId"`
 	Priority        int    `yaml:"priority"`
 	AuthPass        string `json:"authPass"`
+}
+
+type Longhorn struct {
+	Enabled  bool   `yaml:"enabled"`
+	Version  string `yaml:"version"`
+	ChartUrl string `yaml:"chartUrl"`
 }
 
 type ContainerD struct {
@@ -244,6 +251,13 @@ func (dc *DeploymentConfig) GetHelmfileExactUrl(helmfileVersion string) (exactUr
 	} else {
 		return strings.ReplaceAll(dc.Helmfile.DownloadUrl, "{version}", helmfileVersion)
 	}
+}
+
+func (dc *DeploymentConfig) GetLonghornChartRepoUrl() string {
+	if dc.Longhorn.ChartUrl == "" || dc.Longhorn.ChartUrl == "default" {
+		return "https://charts.longhorn.io"
+	}
+	return dc.Longhorn.ChartUrl
 }
 
 func (dc *DeploymentConfig) GetCalicoExactUrl(calicoVersion string) (exactUrl string) {

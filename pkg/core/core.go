@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"runtime"
 
 	cfg "com.github.tunahansezen/tkube/pkg/config"
 	"com.github.tunahansezen/tkube/pkg/config/model"
@@ -16,6 +17,9 @@ import (
 )
 
 func PreRun() {
+	if runtime.GOOS == "windows" && os.RemoteNodeIP == nil {
+		os.Exit("On Windows tkube runs only against a node, use --remote <node-ip>", 1)
+	}
 	os.RemoteNode = &conn.Node{IP: os.RemoteNodeIP}
 	if IsoPath != "" {
 		if os.RemoteNodeIP != nil {

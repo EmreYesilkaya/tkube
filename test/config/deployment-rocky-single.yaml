@@ -23,6 +23,8 @@ keepalived:
   virtualRouterId: 59
   priority: 100
   authPass: tkube
+longhorn:
+  enabled: false
 containerd:
   cri:
     sandboxImage: pause:3.9

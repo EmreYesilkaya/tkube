@@ -37,6 +37,7 @@ const (
 	DefaultHelmfileVersion   = "0.160.0"
 	DefaultDockerPrune       = false
 	DefaultSkipImageLoad     = false
+	DefaultLonghornVersion   = ""
 )
 
 var (
@@ -60,6 +61,7 @@ var (
 	DockerPrune            bool
 	multiMasterDeployment  bool
 	SkipImageLoad          bool
+	LonghornVersion        string
 )
 
 func Install(nodes model.KubeNodes, masterRecovery bool) {
@@ -137,6 +139,7 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 	}
 	addCustomRepos(nodes)
 	installPackages(nodes)
+	installLonghornPrereqs(nodes)
 	kubeInstReqMap := removeKubePackagesIfNecessary(nodes)
 	prepareNodes(nodes)
 	installDocker(nodes)
@@ -183,6 +186,7 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 		}
 	}
 	initKubernetes(nodes, masterRecovery)
+	installLonghorn(nodes)
 }
 
 func handleAuthMap() {
@@ -273,10 +277,26 @@ func installPackages(nodes model.KubeNodes) {
 	}
 }
 
+func addDockerRepoOn(kubeNode model.KubeNode) {
+	repo := cfg.DeploymentCfg.Docker.Repo
+	if !repo.Enabled || IsoPath != "" {
+		return
+	}
+	util.StartSpinner("Adding docker repo")
+	keyPath := os.AddGpgKey(repo.Key, repo.ShortName(), kubeNode.IP)
+	os.AddRepository(repo.Name, repo.ShortName(), repo.ShortName(), repo.Address, keyPath, kubeNode.IP)
+	util.StopSpinner("", logsymbols.Success)
+	os.UpdateRepos(kubeNode.IP)
+}
+
 func installDocker(nodes model.KubeNodes) {
 	kubeSemVer, _ := version.NewVersion(KubeVersion)
 	kube124Ver, _ := version.NewVersion("1.24")
 	if kubeSemVer.GreaterThanOrEqual(kube124Ver) && !cfg.DeploymentCfg.Docker.Enabled {
+		// containerd.io is installed from the docker repo
+		for _, kubeNode := range nodes.Nodes {
+			addDockerRepoOn(kubeNode)
+		}
 		return
 	}
 	repo := cfg.DeploymentCfg.Docker.Repo
@@ -286,11 +306,7 @@ func installDocker(nodes model.KubeNodes) {
 			log.Debugf("Skipping to add docker repo on %s. Because iso repo defined.", kubeNode.IP.String())
 		}
 		if repo.Enabled && !isoPathDefined {
-			util.StartSpinner("Adding docker repo")
-			keyPath := os.AddGpgKey(repo.Key, repo.ShortName(), kubeNode.IP)
-			os.AddRepository(repo.Name, repo.ShortName(), repo.ShortName(), repo.Address, keyPath, kubeNode.IP)
-			util.StopSpinner("", logsymbols.Success)
-			os.UpdateRepos(kubeNode.IP)
+			addDockerRepoOn(kubeNode)
 		}
 		isDockerInstalled, installedDockerVer := os.PackageInstalledOn("docker-ce", kubeNode.IP)
 		isDockerCliInstalled, installedDockerCliVer := os.PackageInstalledOn("docker-ce-cli", kubeNode.IP)
@@ -908,6 +924,62 @@ func installHelmPlugins(nodes model.KubeNodes) {
 		os.RunCommandOn(fmt.Sprintf("mkdir -p %s/plugins", helmHome), kubeNode.IP, true)
 		os.RunCommandOn(fmt.Sprintf("cp -r %s/helm/plugins %s", constant.IsoMountDir, helmHome), kubeNode.IP, true)
 	}
+}
+
+func installLonghornPrereqs(nodes model.KubeNodes) {
+	if !cfg.DeploymentCfg.Longhorn.Enabled {
+		return
+	}
+	var pkg string
+	switch os.InstallerType {
+	case os.Apt:
+		pkg = "open-iscsi"
+	case os.Yum, os.Dnf:
+		pkg = "iscsi-initiator-utils"
+	}
+	for _, node := range nodes.Nodes {
+		if pkg != "" {
+			os.InstallPackage(pkg, node.IP)
+		}
+		os.RunCommandOn("sudo systemctl enable iscsid", node.IP, true)
+		os.RunCommandOn("sudo systemctl start iscsid", node.IP, true)
+	}
+}
+
+func installLonghorn(nodes model.KubeNodes) {
+	if !cfg.DeploymentCfg.Longhorn.Enabled {
+		return
+	}
+	if !nodes.IncludeMaster() {
+		return
+	}
+	if IsoPath != "" {
+		util.PrintWarning("Longhorn installation is not supported for offline ISO installations yet. Skipping.")
+		return
+	}
+	firstMasterNode := nodes.GetMasterKubeNodes()[0]
+	chartRepo := cfg.DeploymentCfg.GetLonghornChartRepoUrl()
+	longhornVersion := getLonghornVersion()
+	util.StartSpinner("Adding Longhorn Helm repository")
+	os.RunCommandOn(fmt.Sprintf("helm repo add longhorn %s 2>/dev/null || helm repo add longhorn %s --force-update",
+		chartRepo, chartRepo), firstMasterNode.IP, true)
+	os.RunCommandOn("helm repo update", firstMasterNode.IP, true)
+	util.StopSpinner("", logsymbols.Success)
+	util.StartSpinner(fmt.Sprintf("Installing Longhorn %s", longhornVersion))
+	os.RunCommandOn(fmt.Sprintf("helm upgrade --install longhorn longhorn/longhorn -n longhorn-system "+
+		"--create-namespace --version %s", longhornVersion), firstMasterNode.IP, false)
+	util.StopSpinner("", logsymbols.Success)
+	kube.WaitUntilPodsRunning([]string{"longhorn-system"})
+}
+
+func getLonghornVersion() string {
+	if LonghornVersion != "" {
+		return LonghornVersion
+	}
+	if cfg.DeploymentCfg.Longhorn.Version != "" {
+		return cfg.DeploymentCfg.Longhorn.Version
+	}
+	return constant.DefaultLonghornVersion
 }
 
 func installKeepAliveD(nodes model.KubeNodes) {

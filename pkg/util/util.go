@@ -112,9 +112,18 @@ func AskInt(msg string, mask bool, validate func(string) error) (int, error) {
 }
 
 func AskString(msg string, mask bool, validate func(string) error) (string, error) {
+	return askString(msg, "", mask, validate)
+}
+
+func AskStringWithDefault(msg, defaultVal string, mask bool, validate func(string) error) (string, error) {
+	return askString(msg, defaultVal, mask, validate)
+}
+
+func askString(msg, defaultVal string, mask bool, validate func(string) error) (string, error) {
 	StopSpinner("", logsymbols.Success)
 	prompt := promptui.Prompt{
 		Label:    msg,
+		Default:  defaultVal,
 		Validate: validate,
 	}
 	if mask {

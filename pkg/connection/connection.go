@@ -6,7 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -260,10 +260,7 @@ func WriteSSHData(addr string, sshUser string, sshPass string, sshPrivateKeyPath
 }
 
 func touchFile(name string) error {
-	folder := name[:strings.LastIndexAny(name, "/")]
-	cmd := exec.Command("bash", "-c", fmt.Sprintf("mkdir -p %s", folder))
-	_, err := cmd.CombinedOutput()
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
 		return err
 	}
 	file, err := os.OpenFile(name, os.O_CREATE, 0666)

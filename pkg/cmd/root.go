@@ -19,6 +19,7 @@ const (
 	fEtcdVersion       = "etcd"
 	fKubeVersion       = "kube"
 	fCalicoVersion     = "calico"
+	fLonghornVersion   = "longhorn"
 	fHelmVersion       = "helm"
 	fHelmfileVersion   = "helmfile"
 	fDockerPrune       = "docker-prune"
@@ -68,6 +69,8 @@ func init() {
 		"kubernetes version")
 	RootCmd.PersistentFlags().StringVarP(&core.CalicoVersion, fCalicoVersion, "", core.DefaultCalicoVersion,
 		"calico version")
+	RootCmd.PersistentFlags().StringVarP(&core.LonghornVersion, fLonghornVersion, "", core.DefaultLonghornVersion,
+		"longhorn version (overrides deployment config)")
 	RootCmd.PersistentFlags().StringVarP(&core.HelmVersion, fHelmVersion, "", core.DefaultHelmVersion,
 		"helm version")
 	RootCmd.PersistentFlags().StringVarP(&core.HelmfileVersion, fHelmfileVersion, "", core.DefaultHelmfileVersion,

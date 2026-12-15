@@ -192,6 +192,27 @@ func askDeploymentConfig() (err error) {
 		DeploymentCfg.Keepalived.VirtualRouterId = 1
 	}
 
+	// longhorn
+	if firstAsk && !viper.IsSet("longhorn.enabled") {
+		DeploymentCfg.Longhorn.Enabled, _ = util.UserConfirmation("Do you want to install Longhorn?")
+	}
+	if DeploymentCfg.Longhorn.Enabled {
+		if DeploymentCfg.Longhorn.Version == "" {
+			if firstAsk {
+				DeploymentCfg.Longhorn.Version, err = util.AskStringWithDefault("Longhorn version",
+					constant.DefaultLonghornVersion, false, util.CommonValidator)
+				if err != nil {
+					return err
+				}
+			} else {
+				DeploymentCfg.Longhorn.Version = constant.DefaultLonghornVersion
+			}
+		}
+		if DeploymentCfg.Longhorn.ChartUrl == "" {
+			DeploymentCfg.Longhorn.ChartUrl = constant.DefaultLonghornChartUrl
+		}
+	}
+
 	// etcd
 	if DeploymentCfg.Etcd.DownloadUrl == "" {
 		DeploymentCfg.Etcd.DownloadUrl = constant.DefaultEtcdUrl

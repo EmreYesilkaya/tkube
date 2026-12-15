@@ -30,4 +30,6 @@ const (
 	DefaultCalicoUrl              = "default"
 	DefaultHelmUrl                = "default"
 	DefaultHelmfileUrl            = "default"
+	DefaultLonghornVersion        = "1.7.2"
+	DefaultLonghornChartUrl       = "default"
 )
