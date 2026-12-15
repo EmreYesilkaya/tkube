@@ -966,10 +966,41 @@ func installLonghorn(nodes model.KubeNodes) {
 	os.RunCommandOn("helm repo update", firstMasterNode.IP, true)
 	util.StopSpinner("", logsymbols.Success)
 	util.StartSpinner(fmt.Sprintf("Installing Longhorn %s", longhornVersion))
+	helmArgs := getLonghornHelmArgs(firstMasterNode.IP)
 	os.RunCommandOn(fmt.Sprintf("helm upgrade --install longhorn longhorn/longhorn -n longhorn-system "+
-		"--create-namespace --version %s", longhornVersion), firstMasterNode.IP, false)
+		"--create-namespace --version %s%s", longhornVersion, helmArgs), firstMasterNode.IP, false)
 	util.StopSpinner("", logsymbols.Success)
 	kube.WaitUntilPodsRunning([]string{"longhorn-system"})
+}
+
+func getLonghornHelmArgs(ip net.IP) string {
+	lh := cfg.DeploymentCfg.Longhorn
+	args := ""
+	if lh.DefaultDataPath != "" {
+		args += fmt.Sprintf(" --set defaultSettings.defaultDataPath=%s", lh.DefaultDataPath)
+	}
+	if lh.DefaultReplicaCount > 0 {
+		args += fmt.Sprintf(" --set defaultSettings.defaultReplicaCount=%d"+
+			" --set persistence.defaultClassReplicaCount=%d", lh.DefaultReplicaCount, lh.DefaultReplicaCount)
+	}
+	if lh.StorageOverProvisioningPercentage > 0 {
+		args += fmt.Sprintf(" --set defaultSettings.storageOverProvisioningPercentage=%d",
+			lh.StorageOverProvisioningPercentage)
+	}
+	if lh.StorageMinimalAvailablePercentage > 0 {
+		args += fmt.Sprintf(" --set defaultSettings.storageMinimalAvailablePercentage=%d",
+			lh.StorageMinimalAvailablePercentage)
+	}
+	if lh.GuaranteedInstanceManagerCPU > 0 {
+		args += fmt.Sprintf(" --set defaultSettings.guaranteedInstanceManagerCPU=%d", lh.GuaranteedInstanceManagerCPU)
+	}
+	if strings.TrimSpace(lh.Values) != "" {
+		valuesFile := fmt.Sprintf("%s/longhorn-values.yaml", path.GetTKubeTmpDir(ip))
+		os.CreateFile([]byte(lh.Values), valuesFile, ip)
+		os.RunCommandOn(fmt.Sprintf("sudo chmod 644 %s", valuesFile), ip, true)
+		args += fmt.Sprintf(" -f %s", valuesFile)
+	}
+	return args
 }
 
 func getLonghornVersion() string {

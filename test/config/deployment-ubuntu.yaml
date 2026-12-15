@@ -35,6 +35,16 @@ longhorn:
   enabled: true
   version: 1.7.2
   chartUrl: default
+  # optional, chart defaults are used when omitted
+  # defaultDataPath: /var/lib/longhorn
+  # defaultReplicaCount: 3
+  # storageOverProvisioningPercentage: 100
+  # storageMinimalAvailablePercentage: 25
+  # guaranteedInstanceManagerCPU: 12
+  # values: |
+  #   longhornManager:
+  #     resources:
+  #       requests: {cpu: 100m, memory: 128Mi}
 containerd:
   cri:
     sandboxImage: pause:3.9

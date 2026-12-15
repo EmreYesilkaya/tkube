@@ -56,6 +56,14 @@ type Longhorn struct {
 	Enabled  bool   `yaml:"enabled"`
 	Version  string `yaml:"version"`
 	ChartUrl string `yaml:"chartUrl"`
+	// zero or empty values keep the chart defaults
+	DefaultDataPath                   string `yaml:"defaultDataPath,omitempty"`
+	DefaultReplicaCount               int    `yaml:"defaultReplicaCount,omitempty"`
+	StorageOverProvisioningPercentage int    `yaml:"storageOverProvisioningPercentage,omitempty"`
+	StorageMinimalAvailablePercentage int    `yaml:"storageMinimalAvailablePercentage,omitempty"`
+	GuaranteedInstanceManagerCPU      int    `yaml:"guaranteedInstanceManagerCPU,omitempty"`
+	// raw helm values yaml (e.g. component resources), applied after the fields above
+	Values string `yaml:"values,omitempty"`
 }
 
 type ContainerD struct {
