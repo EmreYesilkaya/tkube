@@ -20,6 +20,9 @@ centos:
   - yum-utils
   - yum-plugin-versionlock
   - nfs-utils
+  - iscsi-initiator-utils
+  - cryptsetup
+  - device-mapper
   - bind-utils
   - glusterfs-fuse
   - lz4
@@ -36,6 +39,9 @@ ubuntu:
   - glusterfs-client
   - gnupg-agent
   - nfs-common
+  - open-iscsi
+  - cryptsetup
+  - dmsetup
   - openssh-server
   - sudo
   - ceph-common
@@ -45,6 +51,9 @@ rockylinux:
   - yum-utils
   - yum-plugin-versionlock
   - nfs-utils
+  - iscsi-initiator-utils
+  - cryptsetup
+  - device-mapper
   - bind-utils
   - glusterfs-fuse
   - lz4

@@ -104,12 +104,30 @@ RUN tar -xzvf ${DIR}/helm/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz && \
     rm -rf linux-${TARGET_ARCH} && \
     helmfile init --force
 
+# empty LONGHORN_VERSION skips Longhorn
+ARG LONGHORN_VERSION=
+ARG LONGHORN_CHART_URL=https://charts.longhorn.io
+ARG LONGHORN_IMAGES_URL=https://github.com/longhorn/longhorn/releases/download/v${LONGHORN_VERSION}/longhorn-images.txt
+RUN if [ -n "$LONGHORN_VERSION" ]; then \
+      mkdir -p ${DIR}/longhorn/images \
+      && HELM_CACHE_HOME=/tmp/helm-cache HELM_CONFIG_HOME=/tmp/helm-config HELM_DATA_HOME=/tmp/helm-data \
+         helm pull longhorn --repo $LONGHORN_CHART_URL --version $LONGHORN_VERSION --destination ${DIR}/longhorn \
+      && wget -qO longhorn-images.txt $LONGHORN_IMAGES_URL \
+      && while read -r img || [ -n "$img" ]; do \
+           [ -z "$img" ] && continue; \
+           case "${img%%/*}" in *.*|*:*|localhost) full="$img" ;; *) full="docker.io/$img" ;; esac; \
+           name=$(echo "$full" | sed 's/[:\/]/_/g'); \
+           skopeo copy docker://$full docker-archive:${DIR}/longhorn/images/${name}.tar:$full || exit 1; \
+         done < longhorn-images.txt; \
+    fi
+
 RUN echo "kubernetes: $KUBE_VERSION" >> ${DIR}/versions \
     && echo "docker: $DOCKER_VERSION" >> ${DIR}/versions \
     && echo "calico: $CALICO_VERSION" >> ${DIR}/versions \
     && echo "etcd: $ETCD_VERSION" >> ${DIR}/versions \
     && echo "helm: $HELM_VERSION" >> ${DIR}/versions \
-    && echo "helmfile: $HELMFILE_VERSION" >> ${DIR}/versions
+    && echo "helmfile: $HELMFILE_VERSION" >> ${DIR}/versions \
+    && if [ -n "$LONGHORN_VERSION" ]; then echo "longhorn: $LONGHORN_VERSION" >> ${DIR}/versions; fi
 
 RUN genisoimage -r -o ${OS_NAME}-${OS_VERSION}_kube-${KUBE_VERSION}_registry-${VERSION}.iso ${DIR}
 

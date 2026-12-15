@@ -7,4 +7,5 @@ type IsoVersions struct {
 	Etcd       string `yaml:"etcd"`
 	Helm       string `yaml:"helm"`
 	Helmfile   string `yaml:"helmfile"`
+	Longhorn   string `yaml:"longhorn"`
 }

@@ -174,6 +174,11 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 				os.RunCommandOn(fmt.Sprintf("ls -1 %s/calico/images/*.tar | "+
 					"xargs --no-run-if-empty -L 1 sudo ctr -n=k8s.io images import", constant.IsoMountDir),
 					node.IP, true)
+				if cfg.DeploymentCfg.Longhorn.Enabled {
+					os.RunCommandOn(fmt.Sprintf("ls -1 %s/longhorn/images/*.tar 2>/dev/null | "+
+						"xargs --no-run-if-empty -L 1 sudo ctr -n=k8s.io images import", constant.IsoMountDir),
+						node.IP, true)
+				}
 			} else {
 				os.RunCommandOn(fmt.Sprintf("ls -1 %s/kubernetes/images/*.tar | "+
 					"xargs --no-run-if-empty -L 1 sudo docker load -i", constant.IsoMountDir),
@@ -181,6 +186,11 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 				os.RunCommandOn(fmt.Sprintf("ls -1 %s/calico/images/*.tar | "+
 					"xargs --no-run-if-empty -L 1 sudo docker load -i", constant.IsoMountDir),
 					node.IP, true)
+				if cfg.DeploymentCfg.Longhorn.Enabled {
+					os.RunCommandOn(fmt.Sprintf("ls -1 %s/longhorn/images/*.tar 2>/dev/null | "+
+						"xargs --no-run-if-empty -L 1 sudo docker load -i", constant.IsoMountDir),
+						node.IP, true)
+				}
 			}
 			util.StopSpinner("", logsymbols.Success)
 		}
@@ -953,22 +963,29 @@ func installLonghorn(nodes model.KubeNodes) {
 	if !nodes.IncludeMaster() {
 		return
 	}
-	if IsoPath != "" {
-		util.PrintWarning("Longhorn installation is not supported for offline ISO installations yet. Skipping.")
-		return
-	}
 	firstMasterNode := nodes.GetMasterKubeNodes()[0]
-	chartRepo := cfg.DeploymentCfg.GetLonghornChartRepoUrl()
 	longhornVersion := getLonghornVersion()
-	util.StartSpinner("Adding Longhorn Helm repository")
-	os.RunCommandOn(fmt.Sprintf("helm repo add longhorn %s 2>/dev/null || helm repo add longhorn %s --force-update",
-		chartRepo, chartRepo), firstMasterNode.IP, true)
-	os.RunCommandOn("helm repo update", firstMasterNode.IP, true)
-	util.StopSpinner("", logsymbols.Success)
+	chartRef := "longhorn/longhorn"
+	versionArg := fmt.Sprintf(" --version %s", longhornVersion)
+	if IsoPath != "" {
+		chartRef = fmt.Sprintf("%s/longhorn/longhorn-%s.tgz", constant.IsoMountDir, longhornVersion)
+		versionArg = ""
+		if !os.IsFileExistsOn("", chartRef, firstMasterNode.IP) {
+			os.Exit(fmt.Sprintf("Longhorn chart \"%s\" not found. Build the iso with LONGHORN_VERSION or disable longhorn",
+				chartRef), 1)
+		}
+	} else {
+		chartRepo := cfg.DeploymentCfg.GetLonghornChartRepoUrl()
+		util.StartSpinner("Adding Longhorn Helm repository")
+		os.RunCommandOn(fmt.Sprintf("helm repo add longhorn %s 2>/dev/null || helm repo add longhorn %s --force-update",
+			chartRepo, chartRepo), firstMasterNode.IP, true)
+		os.RunCommandOn("helm repo update", firstMasterNode.IP, true)
+		util.StopSpinner("", logsymbols.Success)
+	}
 	util.StartSpinner(fmt.Sprintf("Installing Longhorn %s", longhornVersion))
 	helmArgs := getLonghornHelmArgs(firstMasterNode.IP)
-	os.RunCommandOn(fmt.Sprintf("helm upgrade --install longhorn longhorn/longhorn -n longhorn-system "+
-		"--create-namespace --version %s%s", longhornVersion, helmArgs), firstMasterNode.IP, false)
+	os.RunCommandOn(fmt.Sprintf("helm upgrade --install longhorn %s -n longhorn-system "+
+		"--create-namespace%s%s", chartRef, versionArg, helmArgs), firstMasterNode.IP, false)
 	util.StopSpinner("", logsymbols.Success)
 	kube.WaitUntilPodsRunning([]string{"longhorn-system"})
 }

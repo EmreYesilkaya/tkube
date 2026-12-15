@@ -20,7 +20,7 @@ func PreRun() {
 	if runtime.GOOS == "windows" && os.RemoteNodeIP == nil {
 		os.Exit("On Windows tkube runs only against a node, use --remote <node-ip>", 1)
 	}
-	os.RemoteNode = &conn.Node{IP: os.RemoteNodeIP}
+	os.RemoteNode = &conn.Node{IP: os.RemoteNodeIP, SSHPort: 22}
 	if IsoPath != "" {
 		if os.RemoteNodeIP != nil {
 			err := conn.CheckSSHConnection(&conn.Node{IP: os.RemoteNode.IP, SSHPort: os.RemoteNode.SSHPort})
@@ -49,6 +49,7 @@ func PreRun() {
 		EtcdVersion = isoVersions.Etcd
 		HelmVersion = isoVersions.Helm
 		HelmfileVersion = isoVersions.Helmfile
+		LonghornVersion = isoVersions.Longhorn
 	}
 	helmSemVer, _ := version.NewVersion(HelmVersion)
 	minHelmVer, _ := version.NewVersion("3.0.0")

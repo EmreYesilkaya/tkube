@@ -21,6 +21,8 @@ ETCD_VERSION                       = 3.5.25
 ETCD_URL                           = https://github.com/coreos/etcd/releases/download/v${ETCD_VERSION}/etcd-v${ETCD_VERSION}-linux-${TARGET_ARCH}.tar.gz
 HELM_VERSION                       = 3.13.3
 HELM_URL                           = https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz
+LONGHORN_VERSION                   =
+LONGHORN_CHART_URL                 = https://charts.longhorn.io
 EXTRA_DOCKER_BUILD_ARGS            =
 
 DEST_PATH 			     = ./output
@@ -191,6 +193,8 @@ iso: check-vars calculate_repos calculate_calico calculate_base_image
     	  --build-arg ETCD_URL=$(ETCD_URL) \
     	  --build-arg HELM_VERSION=$(HELM_VERSION) \
     	  --build-arg HELM_URL=$(HELM_URL) \
+    	  --build-arg LONGHORN_VERSION=$(LONGHORN_VERSION) \
+    	  --build-arg LONGHORN_CHART_URL=$(LONGHORN_CHART_URL) \
     	  --network host \
     	  $(EXTRA_DOCKER_BUILD_ARGS) \
     	  --output $(DEST_PATH) \

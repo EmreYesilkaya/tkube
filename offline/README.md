@@ -2,6 +2,12 @@
 make iso OS_NAME=ubuntu OS_VERSION=22.04 DOCKER_VERSION=29.8.0 KUBE_VERSION=1.35.8
 ```
 
+Kubernetes and Longhorn in one iso (ubuntu only for now; empty `LONGHORN_VERSION` skips Longhorn):
+
+```shell
+make iso OS_NAME=ubuntu OS_VERSION=22.04 DOCKER_VERSION=29.8.0 KUBE_VERSION=1.35.8 LONGHORN_VERSION=1.12.2
+```
+
 ```shell
 make iso OS_NAME=centos OS_VERSION=7 DOCKER_VERSION=20.10.24 KUBE_VERSION=1.30.2
 ```
