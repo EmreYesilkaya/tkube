@@ -45,9 +45,20 @@ longhorn:
   #   longhornManager:
   #     resources:
   #       requests: {cpu: 100m, memory: 128Mi}
+metrics:
+  # kubectl top. false skips the install.
+  enabled: true
+  # release tag without the leading v. empty uses 0.8.1, or the ISO versions file when --iso is set.
+  version: 0.8.1
+  # kubeadm kubelet certs do not list the node IP. false only if that cert is valid for the node IP.
+  kubeletInsecureTLS: true
+  # how often kubelets are scraped. empty keeps the manifest default (15s).
+  metricResolution: 15s
+  # which node address is dialed first. InternalIP is the node IP in this file.
+  kubeletPreferredAddressTypes: InternalIP,ExternalIP,Hostname
+# sandboxImage follows the kubernetes version unless containerd.cri.sandboxImage is set.
 containerd:
-  cri:
-    sandboxImage: pause:3.9
+  cri: {}
 docker:
   repo:
     enabled: true

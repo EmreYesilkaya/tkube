@@ -19,11 +19,17 @@ keepalived:
   virtualRouterId: 59
   priority: 100
   authPass: tkube
+metrics:
+  # kubectl top. false skips the install.
+  enabled: false
+  version: 0.8.1
+  kubeletInsecureTLS: true
+  metricResolution: 15s
+  kubeletPreferredAddressTypes: InternalIP,ExternalIP,Hostname
 longhorn:
   enabled: false
 containerd:
-  cri:
-    sandboxImage: pause:3.9
+  cri: {}
 docker:
   repo:
     enabled: true

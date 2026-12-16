@@ -121,12 +121,33 @@ RUN if [ -n "$LONGHORN_VERSION" ]; then \
          done < longhorn-images.txt; \
     fi
 
+# crictl follows the kube minor (.0). nerdctl 2.1.3 matches DefaultNerdctlVersion.
+RUN mkdir -p ${DIR}/crictl ${DIR}/nerdctl \
+    && CRICTL_VERSION="$(printf '%s' "$KUBE_VERSION" | cut -d. -f1,2).0" \
+    && wget -qO ${DIR}/crictl.tgz "https://github.com/kubernetes-sigs/cri-tools/releases/download/v${CRICTL_VERSION}/crictl-v${CRICTL_VERSION}-linux-${TARGET_ARCH}.tar.gz" \
+    && tar -xzf ${DIR}/crictl.tgz -C ${DIR}/crictl \
+    && rm -f ${DIR}/crictl.tgz \
+    && wget -qO ${DIR}/nerdctl.tgz "https://github.com/containerd/nerdctl/releases/download/v2.1.3/nerdctl-2.1.3-linux-${TARGET_ARCH}.tar.gz" \
+    && tar -xzf ${DIR}/nerdctl.tgz -C ${DIR}/nerdctl nerdctl \
+    && rm -f ${DIR}/nerdctl.tgz
+
+# empty METRICS_SERVER_VERSION skips metrics-server
+ARG METRICS_SERVER_VERSION=0.8.1
+RUN if [ -n "$METRICS_SERVER_VERSION" ]; then \
+      mkdir -p ${DIR}/metrics/images \
+      && wget -qO ${DIR}/metrics/components.yaml \
+         "https://github.com/kubernetes-sigs/metrics-server/releases/download/v${METRICS_SERVER_VERSION}/components.yaml" \
+      && skopeo copy docker://registry.k8s.io/metrics-server/metrics-server:v${METRICS_SERVER_VERSION} \
+         docker-archive:${DIR}/metrics/images/metrics-server_v${METRICS_SERVER_VERSION}.tar:registry.k8s.io/metrics-server/metrics-server:v${METRICS_SERVER_VERSION}; \
+    fi
+
 RUN echo "kubernetes: $KUBE_VERSION" >> ${DIR}/versions \
     && echo "docker: $DOCKER_VERSION" >> ${DIR}/versions \
     && echo "calico: $CALICO_VERSION" >> ${DIR}/versions \
     && echo "etcd: $ETCD_VERSION" >> ${DIR}/versions \
     && echo "helm: $HELM_VERSION" >> ${DIR}/versions \
     && echo "helmfile: $HELMFILE_VERSION" >> ${DIR}/versions \
+    && if [ -n "$METRICS_SERVER_VERSION" ]; then echo "metrics: $METRICS_SERVER_VERSION" >> ${DIR}/versions; fi \
     && if [ -n "$LONGHORN_VERSION" ]; then echo "longhorn: $LONGHORN_VERSION" >> ${DIR}/versions; fi
 
 RUN genisoimage -r -o ${OS_NAME}-${OS_VERSION}_kube-${KUBE_VERSION}_registry-${VERSION}.iso ${DIR}

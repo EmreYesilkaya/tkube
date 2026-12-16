@@ -8,4 +8,5 @@ type IsoVersions struct {
 	Helm       string `yaml:"helm"`
 	Helmfile   string `yaml:"helmfile"`
 	Longhorn   string `yaml:"longhorn"`
+	Metrics    string `yaml:"metrics"`
 }

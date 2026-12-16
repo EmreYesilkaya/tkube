@@ -23,6 +23,7 @@ HELM_VERSION                       = 3.13.3
 HELM_URL                           = https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz
 LONGHORN_VERSION                   =
 LONGHORN_CHART_URL                 = https://charts.longhorn.io
+METRICS_SERVER_VERSION            ?= 0.8.1
 EXTRA_DOCKER_BUILD_ARGS            =
 
 DEST_PATH 			     = ./output
@@ -195,6 +196,7 @@ iso: check-vars calculate_repos calculate_calico calculate_base_image
     	  --build-arg HELM_URL=$(HELM_URL) \
     	  --build-arg LONGHORN_VERSION=$(LONGHORN_VERSION) \
     	  --build-arg LONGHORN_CHART_URL=$(LONGHORN_CHART_URL) \
+    	  --build-arg METRICS_SERVER_VERSION=$(METRICS_SERVER_VERSION) \
     	  --network host \
     	  $(EXTRA_DOCKER_BUILD_ARGS) \
     	  --output $(DEST_PATH) \

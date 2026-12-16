@@ -69,11 +69,16 @@ type localApiEndpoint struct {
 }
 
 type KubeletCfg struct {
-	ApiVersion           string `yaml:"apiVersion" json:"apiVersion"`
-	Kind                 string `yaml:"kind" json:"kind"`
-	CGroupDriver         string `yaml:"cgroupDriver" json:"cgroupDriver"`
-	ContainerLogMaxSize  string `yaml:"containerLogMaxSize" json:"containerLogMaxSize,omitempty"`
-	ContainerLogMaxFiles int    `yaml:"containerLogMaxFiles" json:"containerLogMaxFiles,omitempty"`
+	ApiVersion                  string `yaml:"apiVersion" json:"apiVersion"`
+	Kind                        string `yaml:"kind" json:"kind"`
+	CGroupDriver                string `yaml:"cgroupDriver" json:"cgroupDriver"`
+	ContainerLogMaxSize         string `yaml:"containerLogMaxSize" json:"containerLogMaxSize,omitempty"`
+	ContainerLogMaxFiles        int    `yaml:"containerLogMaxFiles" json:"containerLogMaxFiles,omitempty"`
+	ImageGCHighThresholdPercent int    `yaml:"imageGCHighThresholdPercent,omitempty"`
+	ImageGCLowThresholdPercent  int    `yaml:"imageGCLowThresholdPercent,omitempty"`
+	// imageMaximumGCAge exists from Kubernetes 1.30 (beta, on by default).
+	// imageMinimumGCAge is left unset so kubelet keeps its 2m default; 0s is rejected.
+	ImageMaximumGCAge string `yaml:"imageMaximumGCAge,omitempty"`
 }
 
 type KubeConfig struct {
@@ -206,12 +211,18 @@ func createKubeadmKubeletCfg(kubeVersion string, dc model.DeploymentConfig) (kc 
 	if kc.CGroupDriver == "" {
 		kc.CGroupDriver = "systemd"
 	}
+	kc.ImageGCHighThresholdPercent = 75
+	kc.ImageGCLowThresholdPercent = 50
 	kubeSemVer, _ := version.NewVersion(kubeVersion)
 	kube124Ver, _ := version.NewVersion("1.24")
+	kube130Ver, _ := version.NewVersion("1.30")
 	if kubeSemVer.GreaterThanOrEqual(kube124Ver) {
 		kc.ContainerLogMaxFiles, _ = strconv.Atoi(dc.Docker.Daemon.LogOpts.MaxFile)
 		kc.ContainerLogMaxSize = strings.ReplaceAll(dc.Docker.Daemon.LogOpts.MaxSize, "m", "Mi")
 		kc.ContainerLogMaxSize = strings.ReplaceAll(kc.ContainerLogMaxSize, "g", "Gi")
+	}
+	if kubeSemVer.GreaterThanOrEqual(kube130Ver) {
+		kc.ImageMaximumGCAge = "168h"
 	}
 	return kc
 }

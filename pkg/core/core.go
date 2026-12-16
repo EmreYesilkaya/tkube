@@ -8,6 +8,7 @@ import (
 	"com.github.tunahansezen/tkube/pkg/config/model"
 	conn "com.github.tunahansezen/tkube/pkg/connection"
 	"com.github.tunahansezen/tkube/pkg/constant"
+	"com.github.tunahansezen/tkube/pkg/kube"
 	"com.github.tunahansezen/tkube/pkg/os"
 	"com.github.tunahansezen/tkube/pkg/path"
 	"com.github.tunahansezen/tkube/pkg/util"
@@ -50,6 +51,7 @@ func PreRun() {
 		HelmVersion = isoVersions.Helm
 		HelmfileVersion = isoVersions.Helmfile
 		LonghornVersion = isoVersions.Longhorn
+		MetricsVersion = isoVersions.Metrics
 	}
 	helmSemVer, _ := version.NewVersion(HelmVersion)
 	minHelmVer, _ := version.NewVersion("3.0.0")
@@ -68,6 +70,11 @@ func PreRun() {
 	os.DetectOS()
 	path.CalculatePaths()
 	cfg.ReadConfig()
+	sandbox := cfg.DeploymentCfg.Containerd.Cri.SandboxImage
+	if sandbox == "" || sandbox == "default" || sandbox == constant.DefaultContainerdSandboxImage {
+		cfg.DeploymentCfg.Containerd.Cri.SandboxImage = kube.PauseImage(KubeVersion)
+	}
+	fmt.Printf("Sandbox image for kubernetes %s: %s\n", KubeVersion, cfg.DeploymentCfg.Containerd.Cri.SandboxImage)
 	os.RunCommand(fmt.Sprintf("mkdir -p %s", path.GetTKubeResourcesDir()), true)
 	for _, kubeNode := range cfg.DeploymentCfg.GetKubeNodes() {
 		err := conn.CheckSSHConnection(&conn.Node{IP: kubeNode.IP, Hostname: kubeNode.Hostname, SSHPort: 22})

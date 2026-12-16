@@ -17,6 +17,7 @@ type DeploymentConfig struct {
 	Packages    []string   `yaml:"packages"`
 	Keepalived  KeepAliveD `yaml:"keepalived"`
 	Longhorn    Longhorn   `yaml:"longhorn"`
+	Metrics     Metrics    `yaml:"metrics"`
 	Containerd  ContainerD `yaml:"containerd"`
 	Docker      Docker     `yaml:"docker"`
 	Etcd        Etcd       `yaml:"etcd"`
@@ -64,6 +65,17 @@ type Longhorn struct {
 	GuaranteedInstanceManagerCPU      int    `yaml:"guaranteedInstanceManagerCPU,omitempty"`
 	// raw helm values yaml (e.g. component resources), applied after the fields above
 	Values string `yaml:"values,omitempty"`
+}
+
+// Metrics installs metrics-server so kubectl top works.
+// Empty MetricResolution and KubeletPreferredAddressTypes keep the manifest defaults.
+// KubeletInsecureTLS defaults to true when the key is omitted.
+type Metrics struct {
+	Enabled                      bool   `yaml:"enabled"`
+	Version                      string `yaml:"version,omitempty"`
+	KubeletInsecureTLS           bool   `yaml:"kubeletInsecureTLS"`
+	MetricResolution             string `yaml:"metricResolution,omitempty"`
+	KubeletPreferredAddressTypes string `yaml:"kubeletPreferredAddressTypes,omitempty"`
 }
 
 type ContainerD struct {

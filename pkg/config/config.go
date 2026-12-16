@@ -23,6 +23,14 @@ var (
 	deploymentCfgFile string
 )
 
+// MetricsKubeletInsecureTLS is true unless the config sets metrics.kubeletInsecureTLS: false.
+func MetricsKubeletInsecureTLS() bool {
+	if viper.IsSet("metrics.kubeletInsecureTLS") {
+		return DeploymentCfg.Metrics.KubeletInsecureTLS
+	}
+	return true
+}
+
 func ReadConfig() error {
 	var err error
 	// deployment config
@@ -211,6 +219,23 @@ func askDeploymentConfig() (err error) {
 		if DeploymentCfg.Longhorn.ChartUrl == "" {
 			DeploymentCfg.Longhorn.ChartUrl = constant.DefaultLonghornChartUrl
 		}
+	}
+
+	// metrics-server stays off unless the config or the first-run prompt enables it
+	if firstAsk && !viper.IsSet("metrics.enabled") {
+		DeploymentCfg.Metrics.Enabled, _ = util.UserConfirmation("Do you want to install metrics-server (kubectl top)?")
+	}
+	if DeploymentCfg.Metrics.Enabled && DeploymentCfg.Metrics.Version == "" {
+		DeploymentCfg.Metrics.Version = constant.DefaultMetricsServerVersion
+	}
+	if firstAsk && DeploymentCfg.Metrics.Enabled && !viper.IsSet("metrics.kubeletInsecureTLS") {
+		DeploymentCfg.Metrics.KubeletInsecureTLS = true
+	}
+	if firstAsk && DeploymentCfg.Metrics.Enabled && !viper.IsSet("metrics.metricResolution") {
+		DeploymentCfg.Metrics.MetricResolution = "15s"
+	}
+	if firstAsk && DeploymentCfg.Metrics.Enabled && !viper.IsSet("metrics.kubeletPreferredAddressTypes") {
+		DeploymentCfg.Metrics.KubeletPreferredAddressTypes = "InternalIP,ExternalIP,Hostname"
 	}
 
 	// etcd

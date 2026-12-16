@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,6 +63,7 @@ var (
 	multiMasterDeployment  bool
 	SkipImageLoad          bool
 	LonghornVersion        string
+	MetricsVersion         string
 )
 
 func Install(nodes model.KubeNodes, masterRecovery bool) {
@@ -85,17 +87,8 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 	if IsoPath != "" {
 		var firstMasterNode model.KubeNode
 		for i, node := range nodes.Nodes {
+			retireOnlinePackageLists(node.IP)
 			if i == 0 {
-				var repoFiles string
-				if os.OS == os.Ubuntu {
-					repoFiles = os.RunCommandOn("find /etc/apt/ -type f \\( -name \"sources.list\" "+
-						"-o -name \"*ubuntu*.sources\" -o -name \"*ubuntu*.list\" \\)", node.IP, true)
-				}
-				if repoFiles != "" {
-					for _, filePath := range strings.Split(strings.TrimSuffix(repoFiles, "\n"), "\n") {
-						os.RunCommandOn(fmt.Sprintf("sudo mv %s %s.backup", filePath, filePath), node.IP, true)
-					}
-				}
 				firstMasterNode = node
 				os.UmountISO(constant.IsoMountDir, node.IP)
 				os.MountISO(constant.IsoMountDir, IsoPath, node.IP)
@@ -144,6 +137,7 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 	prepareNodes(nodes)
 	installDocker(nodes)
 	installContainerd(nodes)
+	installCriAndNerdctl(nodes)
 	installKubePackages(nodes, kubeInstReqMap)
 	if multiMasterDeployment {
 		generateAndDistributeKubeAndEtcdCerts(nodes, masterRecovery)
@@ -179,6 +173,11 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 						"xargs --no-run-if-empty -L 1 sudo ctr -n=k8s.io images import", constant.IsoMountDir),
 						node.IP, true)
 				}
+				if cfg.DeploymentCfg.Metrics.Enabled {
+					os.RunCommandOn(fmt.Sprintf("ls -1 %s/metrics/images/*.tar 2>/dev/null | "+
+						"xargs --no-run-if-empty -L 1 sudo ctr -n=k8s.io images import", constant.IsoMountDir),
+						node.IP, true)
+				}
 			} else {
 				os.RunCommandOn(fmt.Sprintf("ls -1 %s/kubernetes/images/*.tar | "+
 					"xargs --no-run-if-empty -L 1 sudo docker load -i", constant.IsoMountDir),
@@ -191,12 +190,18 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 						"xargs --no-run-if-empty -L 1 sudo docker load -i", constant.IsoMountDir),
 						node.IP, true)
 				}
+				if cfg.DeploymentCfg.Metrics.Enabled {
+					os.RunCommandOn(fmt.Sprintf("ls -1 %s/metrics/images/*.tar 2>/dev/null | "+
+						"xargs --no-run-if-empty -L 1 sudo docker load -i", constant.IsoMountDir),
+						node.IP, true)
+				}
 			}
 			util.StopSpinner("", logsymbols.Success)
 		}
 	}
 	initKubernetes(nodes, masterRecovery)
 	installLonghorn(nodes)
+	installMetrics(nodes)
 }
 
 func handleAuthMap() {
@@ -225,6 +230,7 @@ func addToEtcHosts(nodes []model.KubeNode) {
 }
 
 func prepareNodes(nodes model.KubeNodes) {
+	alignNodeClocks(nodes)
 	for _, kubeNode := range nodes.Nodes {
 		os.RunCommandOn("sudo sysctl fs.inotify.max_user_watches=1048576", kubeNode.IP, true)
 		os.RunCommandOn("sudo swapoff -a", kubeNode.IP, true)
@@ -400,15 +406,6 @@ func installContainerd(nodes model.KubeNodes) {
 			os.RunCommandOn("sudo sed -i 's/            SystemdCgroup = false/            SystemdCgroup = true/' "+
 				"/etc/containerd/config.toml",
 				kubeNode.IP, true)
-			os.RunCommandOn(fmt.Sprintf("sudo sed -i 's/    sandbox_image = .*/    sandbox_image = \"%s\\/%s\"/g' "+
-				"/etc/containerd/config.toml", cfg.DeploymentCfg.Kubernetes.ImageRegistry,
-				cfg.DeploymentCfg.Containerd.Cri.SandboxImage), kubeNode.IP, true)
-			os.RunCommandOn(fmt.Sprintf("sudo sed -i 's/      sandbox = .*/      sandbox = \"%s\\/%s\"/g' "+
-				"/etc/containerd/config.toml", cfg.DeploymentCfg.Kubernetes.ImageRegistry,
-				cfg.DeploymentCfg.Containerd.Cri.SandboxImage), kubeNode.IP, true)
-			os.RunCommandOn(fmt.Sprintf("sudo sed -i 's/    sandbox_image = .*/    sandbox_image = \"%s\\/%s\"/g' "+
-				"/etc/containerd/config.toml", cfg.DeploymentCfg.Kubernetes.ImageRegistry,
-				cfg.DeploymentCfg.Containerd.Cri.SandboxImage), kubeNode.IP, true)
 			if len(cfg.DeploymentCfg.Docker.Daemon.InsecureRegistries) > 0 {
 				os.RunCommandOn("sudo sed -i 's/config_path = \"\"/config_path = \"\\/etc\\/containerd\\/certs.d\"/g' "+
 					"/etc/containerd/config.toml", kubeNode.IP, true)
@@ -423,8 +420,11 @@ func installContainerd(nodes model.KubeNodes) {
 				os.RunCommandOn(fmt.Sprintf("echo '  skip_verify = true' | "+
 					"sudo tee -a %s/hosts.toml", dir), kubeNode.IP, true)
 			}
+			setContainerdSandbox(kubeNode.IP)
 			os.RunCommandOn("sudo systemctl restart containerd", kubeNode.IP, true)
 			time.Sleep(5 * time.Second)
+		} else if setContainerdSandbox(kubeNode.IP) {
+			os.RunCommandOn("sudo systemctl restart containerd || true", kubeNode.IP, true)
 		}
 	}
 }
@@ -434,6 +434,233 @@ func createDockerDaemonCfgOn(ip net.IP) {
 		fmt.Sprintf("%s/daemon.json", path.GetTKubeTmpDir(ip)), ip)
 	os.RunCommandOn(fmt.Sprintf("sudo mkdir -p /etc/docker && sudo mv %s/daemon.json /etc/docker/",
 		path.GetTKubeTmpDir(ip)), ip, true)
+}
+
+func retireOnlinePackageLists(ip net.IP) {
+	if os.InstallerType == os.Apt {
+		os.RunCommandOn("sudo sh -c 'rm -f /etc/apt/sources.list.d/kubernetes* /etc/apt/sources.list.d/docker*'", ip, true)
+		os.RunCommandOn("sudo sh -c 'if [ -f /etc/apt/sources.list.d/original.list ]; then "+
+			"mv /etc/apt/sources.list.d/original.list /etc/apt/sources.list.d/original.list.backup; fi'", ip, true)
+		repoFiles := os.RunCommandOn("sudo find /etc/apt/ -type f \\( -name \"sources.list\" "+
+			"-o -name \"*ubuntu*.sources\" -o -name \"*ubuntu*.list\" \\) ! -name \"*.backup\"", ip, true)
+		for _, filePath := range strings.Split(strings.TrimSuffix(repoFiles, "\n"), "\n") {
+			filePath = strings.TrimSpace(filePath)
+			if filePath == "" || strings.HasSuffix(filePath, ".backup") {
+				continue
+			}
+			os.RunCommandOn(fmt.Sprintf("sudo mv %s %s.backup", filePath, filePath), ip, true)
+		}
+		return
+	}
+	if os.InstallerType == os.Yum || os.InstallerType == os.Dnf {
+		os.RunCommandOn("sudo sh -c 'rm -f /etc/yum.repos.d/kubernetes*.repo /etc/yum.repos.d/docker*.repo'", ip, true)
+	}
+}
+
+// alignNodeClocks pulls nodes that are more than 5s behind the fastest node
+// forward to that clock. No NTP package is installed; offline nodes have nothing
+// to sync with. A node that is ahead is left alone so a slow VM does not drag
+// the others backward.
+func alignNodeClocks(nodes model.KubeNodes) {
+	if len(nodes.Nodes) == 0 {
+		return
+	}
+	type sample struct {
+		node  model.KubeNode
+		epoch int64
+	}
+	samples := make([]sample, 0, len(nodes.Nodes))
+	var fastest sample
+	for i, node := range nodes.Nodes {
+		out := strings.TrimSpace(os.RunCommandOn("date +%s", node.IP, true))
+		epoch, err := strconv.ParseInt(out, 10, 64)
+		if err != nil {
+			os.Exit(fmt.Sprintf("could not read clock on %s (%q)", node.Hostname, out), 1)
+		}
+		s := sample{node, epoch}
+		samples = append(samples, s)
+		if i == 0 || epoch > fastest.epoch {
+			fastest = s
+		}
+	}
+	const maxSkew int64 = 5
+	var adjusted []string
+	for _, s := range samples {
+		behind := fastest.epoch - s.epoch
+		if behind <= maxSkew {
+			continue
+		}
+		util.StartSpinner(fmt.Sprintf("Clock on %s is %ds behind %s; moving it forward",
+			s.node.Hostname, behind, fastest.node.Hostname))
+		os.RunCommandOn("sudo timedatectl set-ntp false || true", s.node.IP, true)
+		os.RunCommandOn(fmt.Sprintf("sudo date -s @%d", fastest.epoch), s.node.IP, true)
+		os.RunCommandOn("sudo hwclock --systohc || true", s.node.IP, true)
+		util.StopSpinner("", logsymbols.Success)
+		adjusted = append(adjusted, s.node.Hostname)
+	}
+	if len(adjusted) == 0 {
+		fmt.Printf("Node clocks are within %ds\n", maxSkew)
+		return
+	}
+	refOut := strings.TrimSpace(os.RunCommandOn("date +%s", fastest.node.IP, true))
+	ref, err := strconv.ParseInt(refOut, 10, 64)
+	if err != nil {
+		os.Exit(fmt.Sprintf("could not re-read clock on %s", fastest.node.Hostname), 1)
+	}
+	var still []string
+	for _, s := range samples {
+		out := strings.TrimSpace(os.RunCommandOn("date +%s", s.node.IP, true))
+		epoch, parseErr := strconv.ParseInt(out, 10, 64)
+		if parseErr != nil {
+			still = append(still, s.node.Hostname)
+			continue
+		}
+		delta := ref - epoch
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta > maxSkew {
+			still = append(still, fmt.Sprintf("%s (%ds)", s.node.Hostname, delta))
+		}
+	}
+	if len(still) > 0 {
+		os.Exit("clocks still differ after alignment: "+strings.Join(still, ", ")+
+			". Sync the VM clocks from the hypervisor. tkube does not install NTP", 1)
+	}
+}
+
+func setContainerdSandbox(ip net.IP) bool {
+	exists := strings.TrimSpace(os.RunCommandOn(
+		"if sudo test -f /etc/containerd/config.toml; then echo yes; else echo no; fi", ip, true))
+	if exists != "yes" {
+		return false
+	}
+	ref := fmt.Sprintf("%s/%s", cfg.DeploymentCfg.Kubernetes.ImageRegistry,
+		cfg.DeploymentCfg.Containerd.Cri.SandboxImage)
+	for _, key := range []string{"sandbox_image", "sandbox"} {
+		os.RunCommandOn(fmt.Sprintf(
+			"sudo sed -i -r 's|^([[:space:]]*%s[[:space:]]*=[[:space:]]*).*|\\1\"%s\"|' /etc/containerd/config.toml",
+			key, ref), ip, true)
+	}
+	return true
+}
+
+func installCriAndNerdctl(nodes model.KubeNodes) {
+	criVer := crictlRelease(KubeVersion)
+	criURL := fmt.Sprintf("https://github.com/kubernetes-sigs/cri-tools/releases/download/v%s/crictl-v%s-linux-amd64.tar.gz",
+		criVer, criVer)
+	nerdURL := fmt.Sprintf("https://github.com/containerd/nerdctl/releases/download/v%s/nerdctl-%s-linux-amd64.tar.gz",
+		constant.DefaultNerdctlVersion, constant.DefaultNerdctlVersion)
+	crictlYAML := "runtime-endpoint: unix:///run/containerd/containerd.sock\n" +
+		"image-endpoint: unix:///run/containerd/containerd.sock\n" +
+		"timeout: 2\n" +
+		"debug: false\n"
+	for _, node := range nodes.Nodes {
+		os.CreateFile([]byte(crictlYAML), "/etc/crictl.yaml", node.IP)
+		installHostBinary(node, "crictl", "crictl", criURL)
+		installHostBinary(node, "nerdctl", "nerdctl", nerdURL)
+	}
+}
+
+func crictlRelease(kubeVersion string) string {
+	parsed, err := version.NewVersion(kubeVersion)
+	if err != nil {
+		return kubeVersion
+	}
+	segments := parsed.Segments()
+	if len(segments) == 0 {
+		return kubeVersion
+	}
+	major := segments[0]
+	minor := 0
+	if len(segments) > 1 {
+		minor = segments[1]
+	}
+	return fmt.Sprintf("%d.%d.0", major, minor)
+}
+
+func installHostBinary(node model.KubeNode, isoDir, binName, downloadURL string) {
+	if IsoPath != "" {
+		src := fmt.Sprintf("%s/%s/%s", constant.IsoMountDir, isoDir, binName)
+		if !os.IsFileExistsOn("", src, node.IP) {
+			os.Exit(fmt.Sprintf("%s not found at %s. Rebuild the iso; offline install does not download it",
+				binName, src), 1)
+		}
+		util.StartSpinner(fmt.Sprintf("Installing %s from iso on \"%s\"", binName, node.Hostname))
+		os.RunCommandOn(fmt.Sprintf("sudo cp %s /usr/bin/%s && sudo chmod 755 /usr/bin/%s",
+			src, binName, binName), node.IP, true)
+		util.StopSpinner("", logsymbols.Success)
+		return
+	}
+	tmp := path.GetTKubeTmpDir(node.IP)
+	archive := fmt.Sprintf("%s/%s.tar.gz", tmp, binName)
+	util.StartSpinner(fmt.Sprintf("Downloading %s on \"%s\"", binName, node.Hostname))
+	os.RunCommandOn(fmt.Sprintf("wget -qO %s %s", archive, downloadURL), node.IP, true)
+	os.RunCommandOn(fmt.Sprintf("tar -xzf %s -C %s", archive, tmp), node.IP, true)
+	os.RunCommandOn(fmt.Sprintf("sudo cp %s/%s /usr/bin/%s && sudo chmod 755 /usr/bin/%s",
+		tmp, binName, binName, binName), node.IP, true)
+	util.StopSpinner("", logsymbols.Success)
+}
+
+func requireIsoArchive(ip net.IP, isoSubdir, fileName, tool string) string {
+	dir := fmt.Sprintf("%s/%s", constant.IsoMountDir, isoSubdir)
+	exact := fmt.Sprintf("%s/%s", dir, fileName)
+	if os.IsFileExistsOn("", exact, ip) {
+		return fileName
+	}
+	listed := strings.TrimSpace(os.RunCommandOn(
+		fmt.Sprintf("sudo sh -c 'ls -1 %s/*.tar.gz 2>/dev/null || true'", dir), ip, true))
+	if listed == "" {
+		os.Exit(fmt.Sprintf(
+			"%s archive not found under %s. Rebuild the iso; offline install does not download it",
+			tool, dir), 1)
+	}
+	line := listed
+	if i := strings.Index(line, "\n"); i >= 0 {
+		line = line[:i]
+	}
+	line = strings.TrimSpace(line)
+	return line[strings.LastIndex(line, "/")+1:]
+}
+
+func stageMasterArchives(masters []model.KubeNode, isoSubdir, fileName, downloadURL, tool string, skip []string) string {
+	var pending []model.KubeNode
+	for _, node := range masters {
+		if slices.Contains(skip, node.IP.String()) {
+			continue
+		}
+		pending = append(pending, node)
+	}
+	if len(pending) == 0 {
+		return fileName
+	}
+	if IsoPath != "" {
+		fileName = requireIsoArchive(masters[0].IP, isoSubdir, fileName, tool)
+		for _, node := range pending {
+			copyIsoArchive(node, isoSubdir, fileName)
+		}
+		return fileName
+	}
+	cached := false
+	for _, node := range pending {
+		tmp := path.GetTKubeTmpDir(node.IP)
+		util.StartSpinner(fmt.Sprintf("Downloading \"%s\" to %s", fileName, node.IP))
+		os.RunCommandOn(fmt.Sprintf("wget -nc -P %s %s", tmp, downloadURL), node.IP, true)
+		if !cached {
+			os.RunCommandOn(fmt.Sprintf("sudo cp %s/%s %s/", tmp, fileName, path.GetTKubeResourcesDir()), node.IP, true)
+			cached = true
+		}
+		util.StopSpinner("", logsymbols.Success)
+	}
+	return fileName
+}
+
+func copyIsoArchive(node model.KubeNode, isoSubdir, fileName string) {
+	tmp := path.GetTKubeTmpDir(node.IP)
+	src := fmt.Sprintf("%s/%s/%s", constant.IsoMountDir, isoSubdir, fileName)
+	util.StartSpinner(fmt.Sprintf("Copying \"%s\" from iso on \"%s\"", fileName, node.Hostname))
+	os.RunCommandOn(fmt.Sprintf("mkdir -p %s && sudo cp %s %s/%s", tmp, src, tmp, fileName), node.IP, true)
+	util.StopSpinner("", logsymbols.Success)
 }
 
 func removeKubePackagesIfNecessary(nodes model.KubeNodes) map[string]bool {
@@ -464,6 +691,8 @@ func removeKubePackagesIfNecessary(nodes model.KubeNodes) map[string]bool {
 		isKubeadmInstalled, installedKubeadmVer := os.PackageInstalledOn("kubeadm", kubeNode.IP)
 		if isKubeadmInstalled {
 			util.StartSpinner(fmt.Sprintf("Resetting kubernetes on \"%s\"", kubeNode.Hostname))
+			os.RunCommandOn("sudo systemctl stop kubelet || true", kubeNode.IP, true)
+			os.RunCommandOn("sudo systemctl stop containerd || true", kubeNode.IP, true)
 			os.RunCommandOn("sudo kubeadm reset -f", kubeNode.IP, true)
 			util.StopSpinner("", logsymbols.Success)
 		}
@@ -610,11 +839,8 @@ func installEtcd(nodes model.KubeNodes) {
 	var err error
 	etcdUrl = cfg.DeploymentCfg.GetEtcdExactUrl(EtcdVersion)
 	etcdCompressedFile = etcdUrl[strings.LastIndex(etcdUrl, "/")+1:]
-	var filePath string
-	var firstNode model.KubeNode
-	var etcdFileExists bool
 	var skipInstallEtcd []string
-	for i, kubeNode := range nodes.GetMasterKubeNodes() {
+	for _, kubeNode := range nodes.GetMasterKubeNodes() {
 		etcdExists := os.CommandExists("etcd")
 		etcdCtlExists := os.CommandExists("etcdctl")
 		if etcdExists && etcdCtlExists {
@@ -622,47 +848,11 @@ func installEtcd(nodes model.KubeNodes) {
 			if installedEtcdVersion == EtcdVersion {
 				skipInstallEtcd = append(skipInstallEtcd, kubeNode.IP.String())
 				fmt.Printf("etcd with \"%s\" version already installed on \"%s\"\n", EtcdVersion, kubeNode.Hostname)
-				continue
 			}
-		}
-		if err != nil {
-			os.Exit(err.Error(), 1)
-		}
-		if i == 0 {
-			firstNode = kubeNode
-			etcdFolder := path.GetTKubeTmpDir(kubeNode.IP)
-			if IsoPath != "" {
-				etcdFolder = fmt.Sprintf("%s/etcd", constant.IsoMountDir)
-			}
-			filePath = fmt.Sprintf("%s/%s", etcdFolder, etcdCompressedFile)
-			etcdFileExists = os.IsFileExistsOn("", filePath, firstNode.IP)
-		}
-		if etcdFileExists {
-			util.StartSpinner(fmt.Sprintf("Transferring \"%s\" for %s to %s",
-				etcdCompressedFile, firstNode.IP, kubeNode.IP))
-			err = os.TransferFile(filePath, fmt.Sprintf("%s/%s", path.GetTKubeTmpDir(kubeNode.IP), etcdCompressedFile),
-				firstNode.IP, kubeNode.IP)
-			if err != nil {
-				os.Exit(err.Error(), 1)
-			}
-			util.StopSpinner("", logsymbols.Success)
-		} else {
-			util.StartSpinner(fmt.Sprintf("Downloading \"%s\" to %s", etcdCompressedFile, kubeNode.IP))
-			os.RunCommandOn(fmt.Sprintf("wget -nc -P %s %s", path.GetTKubeTmpDir(kubeNode.IP), etcdUrl), kubeNode.IP,
-				true)
-			if err != nil {
-				os.Exit(err.Error(), 1)
-			}
-			if i == 0 {
-				os.RunCommandOn(fmt.Sprintf("sudo cp %s/%s %s/", path.GetTKubeTmpDir(kubeNode.IP), etcdCompressedFile,
-					path.GetTKubeResourcesDir()), kubeNode.IP, true)
-				if err != nil {
-					os.Exit(err.Error(), 1)
-				}
-			}
-			util.StopSpinner("", logsymbols.Success)
 		}
 	}
+	etcdCompressedFile = stageMasterArchives(nodes.GetMasterKubeNodes(), "etcd", etcdCompressedFile, etcdUrl,
+		"etcd", skipInstallEtcd)
 
 	// install etcd
 	extractedEtcdFolder := strings.ReplaceAll(etcdCompressedFile, ".tar.gz", "")
@@ -762,14 +952,10 @@ func installHelm(nodes model.KubeNodes) {
 		return
 	}
 	// download and distribute compressed helm file
-	var err error
 	helmUrl = cfg.DeploymentCfg.GetHelmExactUrl(HelmVersion)
 	helmCompressedFile = helmUrl[strings.LastIndex(helmUrl, "/")+1:]
-	var filePath string
-	var firstNode model.KubeNode
-	var helmFileExists bool
 	var skipInstallHelm []string
-	for i, kubeNode := range nodes.GetMasterKubeNodes() {
+	for _, kubeNode := range nodes.GetMasterKubeNodes() {
 		helmExists := os.CommandExists("helm")
 		if helmExists {
 			installedHelmVersion := os.RunCommandOn("helm version --short | cut -d+ -f1 | cut -dv -f2 | xargs",
@@ -777,47 +963,11 @@ func installHelm(nodes model.KubeNodes) {
 			if installedHelmVersion == HelmVersion {
 				skipInstallHelm = append(skipInstallHelm, kubeNode.IP.String())
 				fmt.Printf("helm with \"%s\" version already installed on \"%s\"\n", HelmVersion, kubeNode.Hostname)
-				continue
 			}
-		}
-		if err != nil {
-			os.Exit(err.Error(), 1)
-		}
-		if i == 0 {
-			firstNode = kubeNode
-			helmFolder := path.GetTKubeTmpDir(kubeNode.IP)
-			if IsoPath != "" {
-				helmFolder = fmt.Sprintf("%s/helm", constant.IsoMountDir)
-			}
-			filePath = fmt.Sprintf("%s/%s", helmFolder, helmCompressedFile)
-			helmFileExists = os.IsFileExistsOn("", filePath, firstNode.IP)
-		}
-		if helmFileExists {
-			util.StartSpinner(fmt.Sprintf("Transferring \"%s\" for %s to %s",
-				helmCompressedFile, firstNode.IP, kubeNode.IP))
-			err = os.TransferFile(filePath, fmt.Sprintf("%s/%s", path.GetTKubeTmpDir(kubeNode.IP), helmCompressedFile),
-				firstNode.IP, kubeNode.IP)
-			if err != nil {
-				os.Exit(err.Error(), 1)
-			}
-			util.StopSpinner("", logsymbols.Success)
-		} else {
-			util.StartSpinner(fmt.Sprintf("Downloading \"%s\" to %s", helmCompressedFile, kubeNode.IP))
-			os.RunCommandOn(fmt.Sprintf("wget -nc -P %s %s", path.GetTKubeTmpDir(kubeNode.IP), helmUrl), kubeNode.IP,
-				true)
-			if err != nil {
-				os.Exit(err.Error(), 1)
-			}
-			if i == 0 {
-				os.RunCommandOn(fmt.Sprintf("sudo cp %s/%s %s/", path.GetTKubeTmpDir(kubeNode.IP), helmCompressedFile,
-					path.GetTKubeResourcesDir()), kubeNode.IP, true)
-				if err != nil {
-					os.Exit(err.Error(), 1)
-				}
-			}
-			util.StopSpinner("", logsymbols.Success)
 		}
 	}
+	helmCompressedFile = stageMasterArchives(nodes.GetMasterKubeNodes(), "helm", helmCompressedFile, helmUrl,
+		"helm", skipInstallHelm)
 
 	// install helm
 	for _, kubeNode := range nodes.GetMasterKubeNodes() {
@@ -842,15 +992,11 @@ func installHelmfile(nodes model.KubeNodes) {
 	if !nodes.IncludeMaster() {
 		return
 	}
-	// download and distribute compressed helm file
-	var err error
+	// download and distribute compressed helmfile file
 	helmfileUrl = cfg.DeploymentCfg.GetHelmfileExactUrl(HelmfileVersion)
 	helmfileCompressedFile = helmfileUrl[strings.LastIndex(helmfileUrl, "/")+1:]
-	var filePath string
-	var firstNode model.KubeNode
-	var fileExists bool
 	var skipInstallHelmfile []string
-	for i, kubeNode := range nodes.GetMasterKubeNodes() {
+	for _, kubeNode := range nodes.GetMasterKubeNodes() {
 		helmExists := os.CommandExists("helmfile")
 		if helmExists {
 			installedHelmfileVersion := os.RunCommandOn("helmfile version -o short 2>/dev/null || true",
@@ -858,47 +1004,11 @@ func installHelmfile(nodes model.KubeNodes) {
 			if installedHelmfileVersion == HelmfileVersion {
 				skipInstallHelmfile = append(skipInstallHelmfile, kubeNode.IP.String())
 				fmt.Printf("helmfile with \"%s\" version already installed on \"%s\"\n", HelmfileVersion, kubeNode.Hostname)
-				continue
 			}
-		}
-		if err != nil {
-			os.Exit(err.Error(), 1)
-		}
-		if i == 0 {
-			firstNode = kubeNode
-			helmfileFolder := path.GetTKubeTmpDir(kubeNode.IP)
-			if IsoPath != "" {
-				helmfileFolder = fmt.Sprintf("%s/helmfile", constant.IsoMountDir)
-			}
-			filePath = fmt.Sprintf("%s/%s", helmfileFolder, helmfileCompressedFile)
-			fileExists = os.IsFileExistsOn("", filePath, firstNode.IP)
-		}
-		if fileExists {
-			util.StartSpinner(fmt.Sprintf("Transferring \"%s\" for %s to %s",
-				helmfileCompressedFile, firstNode.IP, kubeNode.IP))
-			err = os.TransferFile(filePath, fmt.Sprintf("%s/%s", path.GetTKubeTmpDir(kubeNode.IP), helmfileCompressedFile),
-				firstNode.IP, kubeNode.IP)
-			if err != nil {
-				os.Exit(err.Error(), 1)
-			}
-			util.StopSpinner("", logsymbols.Success)
-		} else {
-			util.StartSpinner(fmt.Sprintf("Downloading \"%s\" to %s", helmfileCompressedFile, kubeNode.IP))
-			os.RunCommandOn(fmt.Sprintf("wget -nc -P %s %s", path.GetTKubeTmpDir(kubeNode.IP), helmfileUrl), kubeNode.IP,
-				true)
-			if err != nil {
-				os.Exit(err.Error(), 1)
-			}
-			if i == 0 {
-				os.RunCommandOn(fmt.Sprintf("sudo cp %s/%s %s/", path.GetTKubeTmpDir(kubeNode.IP), helmfileCompressedFile,
-					path.GetTKubeResourcesDir()), kubeNode.IP, true)
-				if err != nil {
-					os.Exit(err.Error(), 1)
-				}
-			}
-			util.StopSpinner("", logsymbols.Success)
 		}
 	}
+	helmfileCompressedFile = stageMasterArchives(nodes.GetMasterKubeNodes(), "helmfile", helmfileCompressedFile,
+		helmfileUrl, "helmfile", skipInstallHelmfile)
 
 	// install helmfile
 	for _, kubeNode := range nodes.GetMasterKubeNodes() {
@@ -1028,6 +1138,86 @@ func getLonghornVersion() string {
 		return cfg.DeploymentCfg.Longhorn.Version
 	}
 	return constant.DefaultLonghornVersion
+}
+
+func installMetrics(nodes model.KubeNodes) {
+	if !cfg.DeploymentCfg.Metrics.Enabled || !nodes.IncludeMaster() {
+		return
+	}
+	first := nodes.GetMasterKubeNodes()[0]
+	version := getMetricsVersion()
+	manifest := fmt.Sprintf("%s/metrics-components.yaml", path.GetTKubeTmpDir(first.IP))
+	if IsoPath != "" {
+		src := fmt.Sprintf("%s/metrics/components.yaml", constant.IsoMountDir)
+		if !os.IsFileExistsOn("", src, first.IP) {
+			os.Exit(fmt.Sprintf(
+				"metrics-server manifest %s not found. Rebuild the iso with METRICS_SERVER_VERSION or disable metrics",
+				src), 1)
+		}
+		util.StartSpinner(fmt.Sprintf("Copying metrics-server manifest from iso on \"%s\"", first.Hostname))
+		os.RunCommandOn(fmt.Sprintf("sudo cp %s %s && sudo chown $(id -u):$(id -g) %s", src, manifest, manifest), first.IP, true)
+		util.StopSpinner("", logsymbols.Success)
+	} else {
+		url := fmt.Sprintf("https://github.com/kubernetes-sigs/metrics-server/releases/download/v%s/components.yaml", version)
+		util.StartSpinner(fmt.Sprintf("Downloading metrics-server %s manifest", version))
+		os.RunCommandOn(fmt.Sprintf("wget -qO %s %s", manifest, url), first.IP, true)
+		util.StopSpinner("", logsymbols.Success)
+	}
+	tuneMetricsManifest(first.IP, manifest)
+	util.StartSpinner(fmt.Sprintf("Installing metrics-server %s", version))
+	os.RunCommandOn(fmt.Sprintf("kubectl apply -f %s", manifest), first.IP, false)
+	os.RunCommandOn("kubectl -n kube-system rollout status deployment/metrics-server --timeout=180s", first.IP, false)
+	util.StopSpinner("", logsymbols.Success)
+}
+
+func tuneMetricsManifest(ip net.IP, manifest string) {
+	m := cfg.DeploymentCfg.Metrics
+	insecure := "false"
+	if cfg.MetricsKubeletInsecureTLS() {
+		insecure = "true"
+	}
+	script := fmt.Sprintf(`#!/bin/bash
+set -e
+f=%q
+set_arg() {
+  local name="$1" value="$2"
+  [ -n "$value" ] || return 0
+  if grep -q -- "--${name}=" "$f"; then
+    sudo sed -i "s|--${name}=[^[:space:]]*|--${name}=${value}|" "$f"
+  else
+    local indent
+    indent=$(sed -n 's/^\([[:space:]]*\)- --secure-port=.*/\1/p' "$f" | head -1)
+    sudo sed -i "/--secure-port=/a\\${indent}- --${name}=${value}" "$f"
+  fi
+}
+set_flag() {
+  local name="$1" on="$2"
+  if [ "$on" = true ]; then
+    grep -q -- "--${name}$" "$f" && return 0
+    local indent
+    indent=$(sed -n 's/^\([[:space:]]*\)- --secure-port=.*/\1/p' "$f" | head -1)
+    sudo sed -i "/--secure-port=/a\\${indent}- --${name}" "$f"
+  else
+    sudo sed -i "/--${name}$/d" "$f"
+  fi
+}
+set_arg metric-resolution %q
+set_arg kubelet-preferred-address-types %q
+set_flag kubelet-insecure-tls %s
+`, manifest, m.MetricResolution, m.KubeletPreferredAddressTypes, insecure)
+	scriptPath := fmt.Sprintf("%s/tune-metrics.sh", path.GetTKubeTmpDir(ip))
+	os.CreateFile([]byte(script), scriptPath, ip)
+	os.RunCommandOn(fmt.Sprintf("bash %s", scriptPath), ip, true)
+}
+
+func getMetricsVersion() string {
+	if MetricsVersion != "" {
+		return MetricsVersion
+	}
+	if cfg.DeploymentCfg.Metrics.Version != "" {
+		return cfg.DeploymentCfg.Metrics.Version
+	}
+	return constant.DefaultMetricsServerVersion
 }
 
 func installKeepAliveD(nodes model.KubeNodes) {
