@@ -150,9 +150,7 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 	}
 	installHelm(nodes)
 	installHelmfile(nodes)
-	if IsoPath != "" { // todo make for online
-		installHelmPlugins(nodes)
-	}
+	installHelmPlugins(nodes)
 	if cfg.DeploymentCfg.Keepalived.Enabled {
 		installKeepAliveD(nodes)
 	}
@@ -1033,16 +1031,26 @@ func installHelmPlugins(nodes model.KubeNodes) {
 	if !nodes.IncludeMaster() {
 		return
 	}
-	if !os.IsFolderExists(fmt.Sprintf("%s/helm/plugins", constant.IsoMountDir)) {
-		util.PrintWarning(fmt.Sprintf("helm/plugins folder not found on \"%s\". "+
-			"Skipping plugin installation.", constant.IsoFilesFolder))
+	if IsoPath != "" {
+		src := fmt.Sprintf("%s/helm/plugins", constant.IsoMountDir)
+		if !os.IsFolderExists(src) {
+			util.PrintWarning(fmt.Sprintf("helm/plugins folder not found on \"%s\". "+
+				"Skipping plugin installation.", constant.IsoFilesFolder))
+			return
+		}
+		for _, kubeNode := range nodes.GetMasterKubeNodes() {
+			helmHome := os.RunCommandOn("helm env HELM_DATA_HOME", kubeNode.IP, true)
+			os.RunCommandOn(fmt.Sprintf("sudo rm -rf %s/plugins", helmHome), kubeNode.IP, true)
+			os.RunCommandOn(fmt.Sprintf("mkdir -p %s/plugins", helmHome), kubeNode.IP, true)
+			os.RunCommandOn(fmt.Sprintf("cp -r %s/helm/plugins %s", constant.IsoMountDir, helmHome), kubeNode.IP, true)
+		}
 		return
 	}
 	for _, kubeNode := range nodes.GetMasterKubeNodes() {
-		helmHome := os.RunCommandOn("helm env HELM_DATA_HOME", kubeNode.IP, true)
-		os.RunCommandOn(fmt.Sprintf("sudo rm -rf %s/plugins", helmHome), kubeNode.IP, true)
-		os.RunCommandOn(fmt.Sprintf("mkdir -p %s/plugins", helmHome), kubeNode.IP, true)
-		os.RunCommandOn(fmt.Sprintf("cp -r %s/helm/plugins %s", constant.IsoMountDir, helmHome), kubeNode.IP, true)
+		util.StartSpinner(fmt.Sprintf("Installing helm plugins on \"%s\"", kubeNode.Hostname))
+		os.InstallPackage("git", kubeNode.IP)
+		os.RunCommandOn("helmfile init --force", kubeNode.IP, true)
+		util.StopSpinner("", logsymbols.Success)
 	}
 }
 
@@ -1400,6 +1408,7 @@ func kubeSystemPodNames(nodeName string) []string {
 func getCalicoVersion() string {
 	if CalicoVersion == "auto" {
 		kubeSemVer, _ := version.NewVersion(KubeVersion)
+		kube137Ver, _ := version.NewVersion("1.37")
 		kube132Ver, _ := version.NewVersion("1.32")
 		kube127Ver, _ := version.NewVersion("1.27")
 		kube124Ver, _ := version.NewVersion("1.24")
@@ -1409,7 +1418,9 @@ func getCalicoVersion() string {
 		kube120Ver, _ := version.NewVersion("1.20")
 		kube119Ver, _ := version.NewVersion("1.19")
 		kube118Ver, _ := version.NewVersion("1.18")
-		if kubeSemVer.GreaterThanOrEqual(kube132Ver) {
+		if kubeSemVer.GreaterThanOrEqual(kube137Ver) {
+			return "3.33.1"
+		} else if kubeSemVer.GreaterThanOrEqual(kube132Ver) {
 			return "3.31.2"
 		} else if kubeSemVer.GreaterThanOrEqual(kube127Ver) {
 			return "3.27.2"

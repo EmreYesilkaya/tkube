@@ -1,20 +1,65 @@
 IMAGE_NAME = ENV['IMAGE_NAME'] || "bento/ubuntu-22.04"
 N = (ENV['N'] || 1).to_i
+MEMORY = (ENV['MEMORY'] || 2048).to_i
+CPUS = (ENV['CPUS'] || 2).to_i
+# VirtualBox only. Hyper-V lab ignores this.
+GUI = ENV['GUI'] == "1"
+# Internal switch created by test/lab.ps1. Host side is 192.168.50.1.
+LAB_SWITCH = ENV['LAB_SWITCH'] || "tkube-lab"
 
 Vagrant.configure("2") do |config|
     config.ssh.insert_key = false
+    config.vm.boot_timeout = 600
+    config.ssh.connect_timeout = 30
+    config.vm.box_check_update = false
+    config.vm.synced_folder ".", "/vagrant", disabled: true
 
     (1..N).each do |i|
+        ip = "192.168.50.#{i * 10}"
+
         config.vm.define "node#{i}" do |node|
             node.vm.box = IMAGE_NAME
-            node.vm.network "private_network", ip: "192.168.50.#{i*10}"
             node.vm.hostname = "node#{i}"
 
-            node.vm.provider "virtualbox" do |v|
-                v.memory = 2048
-                v.cpus = 2
+            node.vm.provider "virtualbox" do |v, override|
+                override.vm.network "private_network", ip: ip
+                v.name = "tkube-node#{i}"
+                v.memory = MEMORY
+                v.cpus = CPUS
+                v.gui = GUI
+                v.customize ["modifyvm", :id, "--graphicscontroller", "vboxsvga"]
+                v.customize ["modifyvm", :id, "--vram", "128"]
+                v.customize ["modifyvm", :id, "--accelerate3d", "off"]
+                v.customize ["modifyvm", :id, "--audio-driver", "none"]
+                v.customize ["modifyvm", :id, "--paravirtprovider", "kvm"]
+                v.customize ["modifyvm", :id, "--largepages", "off"]
+                v.customize ["modifyvm", :id, "--vtxvpid", "off"]
+                v.customize ["modifyvm", :id, "--cableconnected1", "on"]
+                v.customize ["modifyvm", :id, "--cableconnected2", "on"]
+                v.customize ["modifyvm", :id, "--nictype1", "82540EM"]
+                v.customize ["modifyvm", :id, "--nictype2", "82540EM"]
                 v.customize ["modifyvm", :id, "--autostart-enabled", "off"]
             end
+
+            # Hyper-V: one NIC on Default Switch. DHCP gives SSH; no cloud-init ISO.
+            node.vm.provider "hyperv" do |h, override|
+                override.vm.network "public_network", bridge: "Default Switch"
+                h.vmname = "tkube-node#{i}"
+                h.memory = MEMORY
+                h.maxmemory = MEMORY
+                h.cpus = CPUS
+                h.linked_clone = true
+                h.enable_checkpoints = false
+                h.auto_start_action = "Nothing"
+                h.ip_address_timeout = 400
+            end
+
+            # systemd-resolved DNSSEC validation fails on the Hyper-V Default Switch and breaks apt.
+            node.vm.provision "shell", inline: <<-SHELL
+                mkdir -p /etc/systemd/resolved.conf.d
+                printf '[Resolve]\\nDNSSEC=no\\nDNS=8.8.8.8 1.1.1.1\\n' > /etc/systemd/resolved.conf.d/dns.conf
+                systemctl restart systemd-resolved
+            SHELL
         end
     end
 end

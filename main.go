@@ -14,6 +14,15 @@ import (
 
 var version = "TMP_VERSION"
 
+func showBanner(args []string) bool {
+	for _, arg := range args {
+		if arg == "completion" || arg == "--version" || arg == "-v" {
+			return false
+		}
+	}
+	return true
+}
+
 func main() {
 	signalChannel := make(chan os.Signal, 2)
 	signal.Notify(signalChannel, os.Interrupt, syscall.SIGTERM)
@@ -23,6 +32,9 @@ func main() {
 		fmt.Println("\033[?25h") // make cursor visible
 		os.Exit(1)
 	}()
+	if showBanner(os.Args[1:]) {
+		cmd.PrintBanner()
+	}
 	cmd.Execute(version)
 	ostkube.Exit("", 0)
 }

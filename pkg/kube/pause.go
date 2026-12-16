@@ -36,7 +36,9 @@ func PauseImage(kubeVersion string) string {
 		return "pause:3.9"
 	case minor <= 33:
 		return "pause:3.10"
-	default:
+	case minor <= 36:
 		return "pause:3.10.1"
+	default:
+		return "pause:3.10.2"
 	}
 }

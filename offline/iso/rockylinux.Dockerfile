@@ -101,7 +101,12 @@ RUN tar -xzvf ${DIR}/helm/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz && \
     mv linux-${TARGET_ARCH}/helmfile /usr/bin && \
     rm -rf linux-${TARGET_ARCH} && \
     dnf install -q -y git && \
-    helmfile init --force
+    helmfile init --force && \
+    mkdir -p ${DIR}/helm/plugins && \
+    plugin_dir="$(readlink -f "$(helm env HELM_PLUGINS)")" && \
+    dest="$(readlink -f ${DIR}/helm/plugins)" && \
+    if [ "$plugin_dir" != "$dest" ]; then cp -a "$plugin_dir/." "$dest/"; fi && \
+    test -n "$(ls -A "$dest")"
 
 # crictl follows the kube minor (.0). nerdctl 2.1.3 matches DefaultNerdctlVersion.
 RUN mkdir -p ${DIR}/crictl ${DIR}/nerdctl \

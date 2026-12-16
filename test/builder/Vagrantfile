@@ -1,0 +1,43 @@
+# Offline ISO builder VM (Hyper-V). Managed by test/lab.ps1 builder.
+Vagrant.configure("2") do |config|
+    config.ssh.insert_key = false
+    config.vm.boot_timeout = 600
+    config.ssh.connect_timeout = 30
+    config.vm.box_check_update = false
+    config.vm.synced_folder ".", "/vagrant", disabled: true
+
+    config.vm.define "builder" do |node|
+        node.vm.box = ENV['IMAGE_NAME'] || "generic/ubuntu2204"
+        node.vm.hostname = "builder"
+
+        node.vm.provider "hyperv" do |h, override|
+            override.vm.network "public_network", bridge: "Default Switch"
+            h.vmname = "tkube-builder"
+            h.memory = (ENV['MEMORY'] || 4096).to_i
+            h.maxmemory = (ENV['MEMORY'] || 4096).to_i
+            h.cpus = (ENV['CPUS'] || 4).to_i
+            h.linked_clone = true
+            h.enable_checkpoints = false
+            h.auto_start_action = "Nothing"
+            h.ip_address_timeout = 400
+        end
+
+        # systemd-resolved DNSSEC validation fails on the Hyper-V Default Switch and breaks apt.
+        node.vm.provision "shell", inline: <<-SHELL
+            set -e
+            mkdir -p /etc/systemd/resolved.conf.d
+            printf '[Resolve]\\nDNSSEC=no\\nDNS=8.8.8.8 1.1.1.1\\n' > /etc/systemd/resolved.conf.d/dns.conf
+            systemctl restart systemd-resolved
+            sleep 2
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y
+            apt-get install -y ca-certificates curl gnupg make git
+            install -m 0755 -d /etc/apt/keyrings
+            curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+            echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list
+            apt-get update -y
+            apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+            usermod -aG docker vagrant
+        SHELL
+    end
+end

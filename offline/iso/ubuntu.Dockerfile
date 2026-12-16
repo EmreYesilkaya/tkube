@@ -102,7 +102,12 @@ RUN tar -xzvf ${DIR}/helm/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz && \
     tar -xzvf ${DIR}/helmfile/helmfile_${HELMFILE_VERSION}_linux_${TARGET_ARCH}.tar.gz -C linux-${TARGET_ARCH} && \
     mv linux-${TARGET_ARCH}/helmfile /usr/bin && \
     rm -rf linux-${TARGET_ARCH} && \
-    helmfile init --force
+    helmfile init --force && \
+    mkdir -p ${DIR}/helm/plugins && \
+    plugin_dir="$(readlink -f "$(helm env HELM_PLUGINS)")" && \
+    dest="$(readlink -f ${DIR}/helm/plugins)" && \
+    if [ "$plugin_dir" != "$dest" ]; then cp -a "$plugin_dir/." "$dest/"; fi && \
+    test -n "$(ls -A "$dest")"
 
 # empty LONGHORN_VERSION skips Longhorn
 ARG LONGHORN_VERSION=

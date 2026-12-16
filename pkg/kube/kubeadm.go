@@ -128,15 +128,7 @@ func createKubeadmClusterCfg(kubeVersion string, controlPlaneIP net.IP,
 	dc model.DeploymentConfig, multiMasterDeployment bool) (kcc KubeadmClusterCfg) {
 
 	kubeSemVer, _ := version.NewVersion(kubeVersion)
-	kubeadmCfgApiSemVerV3, _ := version.NewVersion("1.20.0")
-	kubeadmCfgApiSemVerV2, _ := version.NewVersion("1.17.0")
-	if kubeSemVer.GreaterThanOrEqual(kubeadmCfgApiSemVerV3) {
-		kcc.ApiVersion = "kubeadm.k8s.io/v1beta3"
-	} else if kubeSemVer.GreaterThanOrEqual(kubeadmCfgApiSemVerV2) {
-		kcc.ApiVersion = "kubeadm.k8s.io/v1beta2"
-	} else {
-		kcc.ApiVersion = "kubeadm.k8s.io/v1beta1"
-	}
+	kcc.ApiVersion = kubeadmConfigAPIVersion(kubeVersion)
 	kcc.Kind = "ClusterConfiguration"
 	kcc.KubernetesVersion = fmt.Sprintf("v%s", kubeSemVer.String())
 	var apiServerCertSANs []string
@@ -177,16 +169,7 @@ func createKubeadmClusterCfg(kubeVersion string, controlPlaneIP net.IP,
 func createDefaultKubeadmInitCfg(kubeVersion string, advertiseIP net.IP,
 	certKey string) (kic KubeadmInitCfg) {
 
-	kubeSemVer, _ := version.NewVersion(kubeVersion)
-	kubeadmCfgApiSemVerV3, _ := version.NewVersion("1.20.0")
-	kubeadmCfgApiSemVerV2, _ := version.NewVersion("1.17.0")
-	if kubeSemVer.GreaterThanOrEqual(kubeadmCfgApiSemVerV3) {
-		kic.ApiVersion = "kubeadm.k8s.io/v1beta3"
-	} else if kubeSemVer.GreaterThanOrEqual(kubeadmCfgApiSemVerV2) {
-		kic.ApiVersion = "kubeadm.k8s.io/v1beta2"
-	} else {
-		kic.ApiVersion = "kubeadm.k8s.io/v1beta1"
-	}
+	kic.ApiVersion = kubeadmConfigAPIVersion(kubeVersion)
 	kic.Kind = "InitConfiguration"
 	kic.CertificateKey = certKey
 	if advertiseIP != nil {
@@ -198,6 +181,28 @@ func createDefaultKubeadmInitCfg(kubeVersion string, advertiseIP net.IP,
 		kic.LocalApiEndpoint.BindPort = 6443
 	}
 	return kic
+}
+
+// kubeadmConfigAPIVersion is the kubeadm config API for a Kubernetes release.
+// v1beta3 was removed in 1.37.
+func kubeadmConfigAPIVersion(kubeVersion string) string {
+	kubeSemVer, err := version.NewVersion(kubeVersion)
+	if err != nil {
+		return "kubeadm.k8s.io/v1beta3"
+	}
+	kube137, _ := version.NewVersion("1.37.0")
+	kube120, _ := version.NewVersion("1.20.0")
+	kube117, _ := version.NewVersion("1.17.0")
+	switch {
+	case kubeSemVer.GreaterThanOrEqual(kube137):
+		return "kubeadm.k8s.io/v1beta4"
+	case kubeSemVer.GreaterThanOrEqual(kube120):
+		return "kubeadm.k8s.io/v1beta3"
+	case kubeSemVer.GreaterThanOrEqual(kube117):
+		return "kubeadm.k8s.io/v1beta2"
+	default:
+		return "kubeadm.k8s.io/v1beta1"
+	}
 }
 
 func createKubeadmKubeletCfg(kubeVersion string, dc model.DeploymentConfig) (kc KubeletCfg) {

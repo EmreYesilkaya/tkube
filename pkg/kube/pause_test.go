@@ -22,6 +22,8 @@ func TestPauseImage(t *testing.T) {
 		{"1.33.7", "pause:3.10"},
 		{"1.34.2", "pause:3.10.1"},
 		{"1.35.8", "pause:3.10.1"},
+		{"1.36.8", "pause:3.10.1"},
+		{"1.37.4", "pause:3.10.2"},
 	}
 	for _, tc := range cases {
 		if got := PauseImage(tc.kube); got != tc.want {
