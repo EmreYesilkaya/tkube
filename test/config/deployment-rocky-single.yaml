@@ -69,6 +69,10 @@ kubernetes:
     url: default
     envVars: []
 helm:
+  version: 3.13.3
+  downloadUrl: default
+helmfile:
+  version: 0.160.0
   downloadUrl: default
 customRepos:
   - enabled: false

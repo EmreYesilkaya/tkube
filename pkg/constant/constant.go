@@ -32,6 +32,8 @@ const (
 	DefaultKubeImageRegistry      = "registry.k8s.io"
 	DefaultCalicoUrl              = "default"
 	DefaultHelmUrl                = "default"
+	DefaultHelmVersion            = "3.13.3"
+	DefaultHelmfileVersion        = "0.160.0"
 	DefaultHelmfileUrl            = "default"
 	DefaultLonghornVersion        = "1.7.2"
 	DefaultLonghornChartUrl       = "default"

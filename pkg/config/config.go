@@ -363,8 +363,22 @@ func askDeploymentConfig() (err error) {
 	}
 
 	// helm
+	if firstAsk && DeploymentCfg.Helm.Version == "" {
+		DeploymentCfg.Helm.Version, err = util.AskStringWithDefault("Helm version",
+			constant.DefaultHelmVersion, false, util.CommonValidator)
+		if err != nil {
+			return err
+		}
+	}
 	if DeploymentCfg.Helm.DownloadUrl == "" {
 		DeploymentCfg.Helm.DownloadUrl = constant.DefaultHelmUrl
+	}
+	if firstAsk && DeploymentCfg.Helmfile.Version == "" {
+		DeploymentCfg.Helmfile.Version, err = util.AskStringWithDefault("Helmfile version",
+			constant.DefaultHelmfileVersion, false, util.CommonValidator)
+		if err != nil {
+			return err
+		}
 	}
 	if DeploymentCfg.Helmfile.DownloadUrl == "" {
 		DeploymentCfg.Helmfile.DownloadUrl = constant.DefaultHelmfileUrl

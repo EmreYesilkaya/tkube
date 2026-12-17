@@ -34,8 +34,8 @@ const (
 	DefaultEtcdVersion       = "3.5.25"
 	DefaultKubeVersion       = "1.34.2"
 	DefaultCalicoVersion     = "auto"
-	DefaultHelmVersion       = "3.13.3"
-	DefaultHelmfileVersion   = "0.160.0"
+	DefaultHelmVersion       = constant.DefaultHelmVersion
+	DefaultHelmfileVersion   = constant.DefaultHelmfileVersion
 	DefaultDockerPrune       = false
 	DefaultSkipImageLoad     = false
 	DefaultLonghornVersion   = ""
@@ -945,10 +945,21 @@ func installEtcd(nodes model.KubeNodes) {
 	util.StopSpinner("", logsymbols.Success)
 }
 
+func getHelmVersion() string {
+	if HelmVersion != "" {
+		return HelmVersion
+	}
+	if cfg.DeploymentCfg.Helm.Version != "" {
+		return cfg.DeploymentCfg.Helm.Version
+	}
+	return DefaultHelmVersion
+}
+
 func installHelm(nodes model.KubeNodes) {
 	if !nodes.IncludeMaster() {
 		return
 	}
+	HelmVersion = getHelmVersion()
 	// download and distribute compressed helm file
 	helmUrl = cfg.DeploymentCfg.GetHelmExactUrl(HelmVersion)
 	helmCompressedFile = helmUrl[strings.LastIndex(helmUrl, "/")+1:]
@@ -986,10 +997,21 @@ func installHelm(nodes model.KubeNodes) {
 	}
 }
 
+func getHelmfileVersion() string {
+	if HelmfileVersion != "" {
+		return HelmfileVersion
+	}
+	if cfg.DeploymentCfg.Helmfile.Version != "" {
+		return cfg.DeploymentCfg.Helmfile.Version
+	}
+	return DefaultHelmfileVersion
+}
+
 func installHelmfile(nodes model.KubeNodes) {
 	if !nodes.IncludeMaster() {
 		return
 	}
+	HelmfileVersion = getHelmfileVersion()
 	// download and distribute compressed helmfile file
 	helmfileUrl = cfg.DeploymentCfg.GetHelmfileExactUrl(HelmfileVersion)
 	helmfileCompressedFile = helmfileUrl[strings.LastIndex(helmfileUrl, "/")+1:]
@@ -1013,7 +1035,7 @@ func installHelmfile(nodes model.KubeNodes) {
 		if slices.Contains(skipInstallHelmfile, kubeNode.IP.String()) {
 			continue
 		}
-		util.StartSpinner(fmt.Sprintf("Installing helmfile-%s on \"%s\"", HelmVersion, kubeNode.Hostname))
+		util.StartSpinner(fmt.Sprintf("Installing helmfile-%s on \"%s\"", HelmfileVersion, kubeNode.Hostname))
 		prevHelmfilePath := os.RunCommandOn("which helmfile || true", kubeNode.IP, true)
 		if prevHelmfilePath != "" {
 			os.RunCommandOn(fmt.Sprintf("sudo rm -rf %s", prevHelmfilePath), kubeNode.IP, true)

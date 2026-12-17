@@ -128,10 +128,12 @@ type Calico struct {
 }
 
 type Helm struct {
+	Version     string `yaml:"version"`
 	DownloadUrl string `yaml:"downloadUrl"`
 }
 
 type Helmfile struct {
+	Version     string `yaml:"version"`
 	DownloadUrl string `yaml:"downloadUrl"`
 }
 

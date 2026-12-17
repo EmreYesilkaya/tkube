@@ -53,11 +53,6 @@ func PreRun() {
 		LonghornVersion = isoVersions.Longhorn
 		MetricsVersion = isoVersions.Metrics
 	}
-	helmSemVer, _ := version.NewVersion(HelmVersion)
-	minHelmVer, _ := version.NewVersion("3.0.0")
-	if helmSemVer.LessThan(minHelmVer) {
-		os.Exit(fmt.Sprintf("Minimum supported helm version is  \"%s\"", minHelmVer), 1)
-	}
 	kubeSemVer, _ := version.NewVersion(KubeVersion)
 	minKubeVer, _ := version.NewVersion("1.17.0")
 	if kubeSemVer.LessThan(minKubeVer) {
@@ -70,6 +65,12 @@ func PreRun() {
 	os.DetectOS()
 	path.CalculatePaths()
 	cfg.ReadConfig()
+	HelmVersion = getHelmVersion()
+	helmSemVer, _ := version.NewVersion(HelmVersion)
+	minHelmVer, _ := version.NewVersion("3.0.0")
+	if helmSemVer == nil || helmSemVer.LessThan(minHelmVer) {
+		os.Exit(fmt.Sprintf("Minimum supported helm version is \"%s\"", minHelmVer), 1)
+	}
 	sandbox := cfg.DeploymentCfg.Containerd.Cri.SandboxImage
 	if sandbox == "" || sandbox == "default" || sandbox == constant.DefaultContainerdSandboxImage {
 		cfg.DeploymentCfg.Containerd.Cri.SandboxImage = kube.PauseImage(KubeVersion)

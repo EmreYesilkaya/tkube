@@ -84,6 +84,7 @@ RUN mkdir -p ${DIR}/etcd \
     && wget -nc -q -P ${DIR}/etcd $ETCD_URL
 
 ARG HELM_VERSION=3.13.3
+ARG HELMFILE_VERSION=0.160.0
 ARG HELM_URL="https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz"
 RUN mkdir -p ${DIR}/helm \
     && wget -nc -q -P ${DIR}/helm $HELM_URL

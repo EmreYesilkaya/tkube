@@ -71,10 +71,10 @@ func init() {
 		"calico version")
 	RootCmd.PersistentFlags().StringVarP(&core.LonghornVersion, fLonghornVersion, "", core.DefaultLonghornVersion,
 		"longhorn version (overrides deployment config)")
-	RootCmd.PersistentFlags().StringVarP(&core.HelmVersion, fHelmVersion, "", core.DefaultHelmVersion,
-		"helm version")
-	RootCmd.PersistentFlags().StringVarP(&core.HelmfileVersion, fHelmfileVersion, "", core.DefaultHelmfileVersion,
-		"helmfile version")
+	RootCmd.PersistentFlags().StringVarP(&core.HelmVersion, fHelmVersion, "", "",
+		"helm version (overrides deployment config; default 3.13.3)")
+	RootCmd.PersistentFlags().StringVarP(&core.HelmfileVersion, fHelmfileVersion, "", "",
+		"helmfile version (overrides deployment config; default 0.160.0)")
 	RootCmd.PersistentFlags().BoolVarP(&core.DockerPrune, fDockerPrune, "", core.DefaultDockerPrune,
 		"prune all docker images and other data")
 	RootCmd.PersistentFlags().StringVarP(&core.IsoPath, fIso, "", "", "ISO file path for offline installation")
