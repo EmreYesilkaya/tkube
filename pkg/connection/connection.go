@@ -201,9 +201,8 @@ func CreateSshConnection(node *Node) (*ssh.Client, error) {
 	if err != nil {
 		util.StopSpinner(fmt.Sprintf("SSH authentication failed for %s", node.IP.String()), logsymbols.Error)
 		if dataSSHUser != "" {
-			err = clearSSHDataForAddr(node.IP.String())
-			if err != nil {
-				return nil, err
+			if clearErr := clearSSHDataForAddr(node.IP.String()); clearErr != nil {
+				return nil, clearErr
 			}
 		}
 		return nil, err
@@ -251,7 +250,7 @@ func WriteSSHData(addr string, sshUser string, sshPass string, sshPrivateKeyPath
 		log.Debugf("Error occurred while encrypting connection data file: %s", sshDataFile)
 		return err
 	}
-	err = os.WriteFile(sshDataFile, out, os.FileMode(0666))
+	err = os.WriteFile(sshDataFile, out, os.FileMode(0600))
 	if err != nil {
 		log.Debugf("Error occurred while writing to connection data file: %s", sshDataFile)
 		return err
@@ -263,7 +262,7 @@ func touchFile(name string) error {
 	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(name, os.O_CREATE, 0666)
+	file, err := os.OpenFile(name, os.O_CREATE, 0600)
 	if err != nil {
 		return err
 	}
@@ -309,7 +308,7 @@ func clearSSHDataForAddr(addr string) error {
 		log.Debugf("Error occurred while encrypting connection data file: %s", sshDataFile)
 		return err
 	}
-	err = os.WriteFile(sshDataFile, out, os.FileMode(0666))
+	err = os.WriteFile(sshDataFile, out, os.FileMode(0600))
 	if err != nil {
 		log.Debugf("Error occurred while writing to connection data file: %s", sshDataFile)
 		return err

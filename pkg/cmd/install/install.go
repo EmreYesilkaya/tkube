@@ -13,7 +13,8 @@ const (
 )
 
 var (
-	skipWorkers bool
+	skipWorkers, harborOnly bool
+	configureUFW            bool
 )
 
 // Cmd represents the purge command
@@ -31,11 +32,26 @@ var Cmd = &cobra.Command{
 		}
 		var nodes model.KubeNodes
 		nodes.Nodes = kubeNodes
-		core.Install(nodes, false)
+		core.CheckHarbor(harborOnly, skipWorkers)
+		if !harborOnly {
+			core.CheckLonghornUI()
+		}
+		if configureUFW {
+			core.ConfigureClusterUFW(nodes)
+		}
+		if harborOnly {
+			core.EnsureClusterContext(cfg.DeploymentCfg.GetMasterKubeNodes()[0].IP)
+			core.CheckHarborStorage()
+		} else if !core.ResumeInstall(nodes) {
+			core.Install(nodes, false)
+		}
+		core.InstallHarbor()
 	},
 }
 
 func init() {
 	cmd.RootCmd.AddCommand(Cmd)
+	Cmd.Flags().BoolVar(&configureUFW, "configure-ufw", false, "Allow cluster traffic on active UFW hosts using the configured IPv4 nodes and pod subnet")
+	Cmd.Flags().BoolVar(&harborOnly, "harbor-only", false, "Configure Harbor on an existing cluster without reinstalling Kubernetes")
 	Cmd.Flags().BoolVarP(&skipWorkers, fSkipWorkers, "", false, "Skip worker nodes kubernetes installation")
 }

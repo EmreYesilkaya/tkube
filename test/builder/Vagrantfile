@@ -1,13 +1,14 @@
 # Offline ISO builder VM (Hyper-V). Managed by test/lab.ps1 builder.
 Vagrant.configure("2") do |config|
-    config.ssh.insert_key = false
+    config.ssh.insert_key = true
     config.vm.boot_timeout = 600
     config.ssh.connect_timeout = 30
     config.vm.box_check_update = false
     config.vm.synced_folder ".", "/vagrant", disabled: true
 
     config.vm.define "builder" do |node|
-        node.vm.box = ENV['IMAGE_NAME'] || "generic/ubuntu2204"
+        node.vm.box = ENV['IMAGE_NAME'] || "jtarpley/ubuntu2604_base"
+        node.vm.box_version = "2026.08.12" if node.vm.box == "jtarpley/ubuntu2604_base"
         node.vm.hostname = "builder"
 
         node.vm.provider "hyperv" do |h, override|

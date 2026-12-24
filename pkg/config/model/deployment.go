@@ -17,6 +17,7 @@ type DeploymentConfig struct {
 	Packages    []string   `yaml:"packages"`
 	Keepalived  KeepAliveD `yaml:"keepalived"`
 	Longhorn    Longhorn   `yaml:"longhorn"`
+	Harbor      Harbor     `yaml:"harbor,omitempty"`
 	Metrics     Metrics    `yaml:"metrics"`
 	Containerd  ContainerD `yaml:"containerd"`
 	Docker      Docker     `yaml:"docker"`
@@ -54,6 +55,7 @@ type KeepAliveD struct {
 }
 
 type Longhorn struct {
+	NodePort int    `yaml:"nodePort,omitempty"`
 	Enabled  bool   `yaml:"enabled"`
 	Version  string `yaml:"version"`
 	ChartUrl string `yaml:"chartUrl"`

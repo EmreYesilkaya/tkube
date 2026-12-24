@@ -1,4 +1,4 @@
-IMAGE_NAME = ENV['IMAGE_NAME'] || "bento/ubuntu-22.04"
+IMAGE_NAME = ENV['IMAGE_NAME'] || (Gem.win_platform? ? 'jtarpley/ubuntu2604_base' : 'bento/ubuntu-26.04')
 N = (ENV['N'] || 1).to_i
 MEMORY = (ENV['MEMORY'] || 2048).to_i
 CPUS = (ENV['CPUS'] || 2).to_i
@@ -8,7 +8,7 @@ GUI = ENV['GUI'] == "1"
 LAB_SWITCH = ENV['LAB_SWITCH'] || "tkube-lab"
 
 Vagrant.configure("2") do |config|
-    config.ssh.insert_key = false
+    config.ssh.insert_key = true
     config.vm.boot_timeout = 600
     config.ssh.connect_timeout = 30
     config.vm.box_check_update = false
@@ -19,6 +19,7 @@ Vagrant.configure("2") do |config|
 
         config.vm.define "node#{i}" do |node|
             node.vm.box = IMAGE_NAME
+            node.vm.box_version = "2026.08.12" if IMAGE_NAME == "jtarpley/ubuntu2604_base"
             node.vm.hostname = "node#{i}"
 
             node.vm.provider "virtualbox" do |v, override|
@@ -45,10 +46,15 @@ Vagrant.configure("2") do |config|
             node.vm.provider "hyperv" do |h, override|
                 override.vm.network "public_network", bridge: "Default Switch"
                 h.vmname = "tkube-node#{i}"
-                h.memory = MEMORY
-                h.maxmemory = MEMORY
+                ram = case i
+                      when 1 then ENV.fetch('NODE1_MEMORY', MEMORY).to_i
+                      when 2 then ENV.fetch('NODE2_MEMORY', MEMORY).to_i
+                      else MEMORY
+                      end
+                h.memory = ram
+                h.maxmemory = ram
                 h.cpus = CPUS
-                h.linked_clone = true
+                h.linked_clone = false
                 h.enable_checkpoints = false
                 h.auto_start_action = "Nothing"
                 h.ip_address_timeout = 400

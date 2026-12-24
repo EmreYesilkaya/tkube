@@ -34,3 +34,11 @@ output
 
 sca-report
 .vagrant
+
+# Local credentials
+aes.key
+!/pkg/encryption/resources/aes.key
+admin.password
+.tkube/
+.env
+.env.local

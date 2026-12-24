@@ -106,7 +106,7 @@ rpm: ## Creates RPM file
 	@rm -rf "${RPM_DIR}"
 
 upload: check-vars deb ## Uploads created deb file to apt repository
-	@curl -u "${NEXUS_REPO_USER}:${NEXUS_REPO_PASS}" -X POST -H "Content-Type: multipart/form-data" \
+	@curl -u "${APT_REPO_USER}:${APT_REPO_PASS}" -X POST -H "Content-Type: multipart/form-data" \
           --data-binary "@./${OUTPUT_DEB_FILE}" "${APT_REPO_STABLE}"
 	@rm -f "${OUTPUT_DEB_FILE}"
 

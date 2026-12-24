@@ -24,19 +24,21 @@ HELM_URL                           = https://get.helm.sh/helm-v${HELM_VERSION}-l
 HELMFILE_VERSION                  ?= 0.160.0
 LONGHORN_VERSION                   =
 LONGHORN_CHART_URL                 = https://charts.longhorn.io
+HARBOR_CHART_VERSION              ?= 1.19.4
 METRICS_SERVER_VERSION            ?= 0.8.1
 EXTRA_DOCKER_BUILD_ARGS            =
 
 DEST_PATH 			     = ./output
 OS_ARR                   = ubuntu centos rockylinux
-ubuntu_VERSIONS          = 18.04 20.04 22.04 24.04
+ubuntu_VERSIONS          = 18.04 20.04 22.04 24.04 26.04
 centos_VERSIONS          = 7
 rockylinux_VERSIONS      = 9 9.6
 define ubuntu_RELEASES
 18.04=bionic\
 20.04=focal\
 22.04=jammy\
-24.04=noble
+24.04=noble\
+26.04=resolute
 endef
 define centos_RELEASES
 7=centos
@@ -199,6 +201,7 @@ iso: check-vars calculate_repos calculate_calico calculate_base_image
     	  --build-arg HELMFILE_VERSION=$(HELMFILE_VERSION) \
     	  --build-arg LONGHORN_VERSION=$(LONGHORN_VERSION) \
     	  --build-arg LONGHORN_CHART_URL=$(LONGHORN_CHART_URL) \
+	  --build-arg HARBOR_CHART_VERSION=$(HARBOR_CHART_VERSION) \
     	  --build-arg METRICS_SERVER_VERSION=$(METRICS_SERVER_VERSION) \
     	  --network host \
     	  $(EXTRA_DOCKER_BUILD_ARGS) \

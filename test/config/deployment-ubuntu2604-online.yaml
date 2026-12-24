@@ -1,0 +1,94 @@
+nodes:
+  - hostname: node1
+    IP: 192.168.50.10
+    interface: eth1
+    kubeType: master
+  - hostname: node2
+    IP: 192.168.50.20
+    interface: eth1
+    kubeType: worker
+  - hostname: node3
+    IP: 192.168.50.30
+    interface: eth1
+    kubeType: worker
+packages:
+  - sshpass
+  - wget
+  - open-iscsi
+  - nfs-common
+  - ca-certificates
+  - curl
+  - gnupg
+  - bash-completion
+  - net-tools
+keepalived:
+  enabled: false
+longhorn:
+  enabled: true
+  version: 1.13.1
+  chartUrl: default
+  defaultReplicaCount: 3
+  # Omit nodePort to keep the UI cluster-only. Use a trusted network.
+  nodePort: 30081
+harbor:
+  enabled: true
+  chart: official
+  version: "1.19.4"
+  namespace: harbor
+  storageClass: longhorn
+  storageGi: 40
+  # Omit nodePort for cluster-only access (ClusterIP).
+  nodePort: 30080
+  # address defaults to the first control plane IP
+metrics:
+  # kubectl top. false skips the install.
+  enabled: true
+  version: 0.9.2
+  # kubeadm kubelet certs do not list the node IP. false only if that cert is valid for the node IP.
+  kubeletInsecureTLS: true
+  # how often kubelets are scraped. empty keeps the manifest default (15s).
+  metricResolution: 15s
+  # which node address is dialed first. InternalIP is the node IP in this file.
+  kubeletPreferredAddressTypes: InternalIP,ExternalIP,Hostname
+# sandboxImage follows the kubernetes version unless containerd.cri.sandboxImage is set.
+containerd:
+  cri: {}
+docker:
+  repo:
+    enabled: true
+    name: Docker
+    address: https://download.docker.com/linux/ubuntu resolute stable
+    key: https://download.docker.com/linux/ubuntu/gpg
+  daemon:
+    execOpts:
+      - native.cgroupdriver=systemd
+    logDriver: json-file
+    logOpts:
+      maxFile: "3"
+      maxSize: 100m
+    registryMirrors: []
+    insecureRegistries: []
+    debug: false
+    experimental: false
+    storageDriver: overlay2
+etcd:
+  downloadUrl: default
+kubernetes:
+  bashCompletion: true
+  repo:
+    enabled: true
+    name: Kubernetes
+    address: https://pkgs.k8s.io/core:/stable:/v{version}/deb/ /
+    key: https://pkgs.k8s.io/core:/stable:/v{version}/deb/Release.key
+  imageRegistry: registry.k8s.io
+  podSubnet: 10.244.0.0/16
+  schedulePodsOnMasters: true
+  calico:
+    url: default
+    envVars: []
+helm:
+  version: 4.3.3
+  downloadUrl: default
+helmfile:
+  version: 1.9.0
+  downloadUrl: default

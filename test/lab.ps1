@@ -14,12 +14,21 @@
 
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet('up', 'destroy', 'network', 'builder', 'builder-destroy', 'internet-on', 'internet-off')]
+    [ValidateSet('up', 'finish', 'destroy', 'network', 'builder', 'builder-destroy', 'internet-on', 'internet-off')]
     [string] $Action,
 
     [int] $N = 3,
-    [string] $Image = 'generic/ubuntu2204',
+    # For finish only, resume provisioning at this node without recreating earlier VMs.
+    [ValidateRange(1, 24)]
+    [int] $FirstNode = 1,
+    [string] $Image = 'jtarpley/ubuntu2604_base',
     [int] $Memory = 4096,
+    [int] $Node2Memory = 0,
+    [int] $Node1Memory = 0,
+    [ValidateRange(0,2048)]
+    [int] $SystemDiskGiB = 0,
+    [ValidateRange(0,512)]
+    [int] $LonghornDiskGiB = 0,
     [int] $Cpus = 2
 )
 
@@ -88,26 +97,31 @@ function Set-LabStaticIp([string] $VmName, [string] $Machine, [string] $Ip) {
         }
         $ErrorActionPreference = $prevEap
     }
-    $guest = "cat > /etc/netplan/60-tkube-lab.yaml <<'EOF'`n" +
+    $nic = Get-VMNetworkAdapter -VMName $VmName | Where-Object SwitchName -eq $labSwitch
+    if ($nic.MacAddress -notmatch '^[0-9A-Fa-f]{12}$') { throw "Missing lab MAC on $VmName" }
+    $mac = ($nic.MacAddress -replace '(..)(?!$)', '$1:').ToLowerInvariant()
+    $guest = "set -e`ncat > /etc/netplan/60-tkube-lab.yaml <<'EOF'`n" +
         "network:`n  version: 2`n  ethernets:`n" +
-        "    eth0:`n      dhcp4: true`n      dhcp4-overrides:`n        route-metric: 200`n" +
-        "    eth1:`n      addresses: [$Ip/24]`n      routes:`n        - to: default`n          via: 192.168.50.1`n          metric: 50`n" +
+        "    tkubelab:`n      match:`n        macaddress: '$mac'`n      set-name: eth1`n      addresses: [$Ip/24]`n      routes:`n        - to: default`n          via: 192.168.50.1`n          metric: 50`n" +
         "      nameservers:`n        addresses: [8.8.8.8, 1.1.1.1]`n" +
         "EOF`n" +
-        "chmod 600 /etc/netplan/*.yaml`n" +
+        "chmod 600 /etc/netplan/60-tkube-lab.yaml`nnetplan generate`n" +
         "nohup sh -c 'sleep 2; netplan apply' >/dev/null 2>&1 &`n"
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($guest))
     Write-Host "Configuring static $Ip on $VmName ..."
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     vagrant ssh $Machine -c "echo $b64 | base64 -d | sudo bash" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Netplan configuration failed on $VmName" }
     $ErrorActionPreference = $prevEap
     $ok = $false
     for ($t = 0; $t -lt 30; $t++) {
         if (Test-Connection -ComputerName $Ip -Count 1 -Quiet) { $ok = $true; break }
         Start-Sleep -Seconds 2
     }
-    if (-not $ok) { Write-Warning "$Ip did not answer ping after netplan apply" }
+    if (-not $ok) { throw "$Ip did not answer ping after netplan apply" }
+    vagrant ssh $Machine -c "cat /etc/os-release; ip -4 addr show eth1; free -h; df -h /"
+    if ($LASTEXITCODE -ne 0) { throw "Guest validation failed on $VmName" }
 }
 
 Push-Location $testDir
@@ -115,6 +129,8 @@ try {
     $env:N = [string]$N
     $env:IMAGE_NAME = $Image
     $env:MEMORY = [string]$Memory
+    $env:NODE2_MEMORY = if ($Node2Memory -gt 0) { [string]$Node2Memory } else { [string]$Memory }
+    $env:NODE1_MEMORY = if ($Node1Memory -gt 0) { [string]$Node1Memory } else { [string]$Memory }
     $env:CPUS = [string]$Cpus
     $env:VAGRANT_DEFAULT_PROVIDER = 'hyperv'
 
@@ -196,29 +212,84 @@ try {
         finally {
             Pop-Location
         }
-        Write-Host 'Builder ready: ssh vagrant@192.168.50.100 (password vagrant), then: cd ~/tkube/offline && make iso ...'
+        Write-Host 'Builder ready. From test/builder run: vagrant ssh builder'
         exit 0
     }
 
     Assert-HyperV
 
+    if ($Action -eq 'up') {
+    if ($Image -eq 'jtarpley/ubuntu2604_base') {
+        $boxes = vagrant box list
+        if ($LASTEXITCODE -ne 0 -or -not ($boxes -match 'jtarpley/ubuntu2604_base.*hyperv.*2026\.08\.12')) {
+            throw "First run: vagrant box add $Image --provider hyperv --box-version 2026.08.12"
+        }
+    }
     Write-Host "Recreating Hyper-V lab: N=$N IMAGE_NAME=$Image MEMORY=${Memory}MB ..."
     Initialize-LabNetwork
 
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     vagrant destroy -f | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Vagrant destroy failed" }
     $ErrorActionPreference = $prevEap
-    if (Test-Path -LiteralPath '.vagrant') {
-        Remove-Item -LiteralPath '.vagrant' -Recurse -Force
-    }
     vagrant up --provider hyperv
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
+    }
 
-    for ($i = 1; $i -le $N; $i++) {
+    if ($Action -eq 'finish' -and $FirstNode -gt $N) { throw 'FirstNode exceeds N' }
+    $startNode = if ($Action -eq 'finish') { $FirstNode } else { 1 }
+    for ($i = $startNode; $i -le $N; $i++) {
+        if ($SystemDiskGiB -gt 0) {
+            $vm = "tkube-node$i"
+            $drives = @(Get-VMHardDiskDrive -VMName $vm)
+            if ($drives.Count -ne 1) { throw "Expected exactly one disk on $vm" }
+            $vhd = Get-VHD -Path $drives[0].Path
+            if ($vhd.ParentPath) { throw "Cannot resize a differencing disk on $vm" }
+            $size = [long]$SystemDiskGiB * 1GB
+            if ($size -lt $vhd.Size) { throw "Cannot shrink $vm disk" }
+            if ($size -gt $vhd.Size) {
+                Stop-VM -Name $vm -ErrorAction Stop
+                Resize-VHD -Path $vhd.Path -SizeBytes $size -ErrorAction Stop
+                Start-VM -Name $vm -ErrorAction Stop
+                $ready = $false
+                for ($attempt=0; $attempt -lt 60; $attempt++) {
+                    $ErrorActionPreference = 'Continue'
+                    vagrant ssh "node$i" -c 'true' 2>$null | Out-Null
+                    $code = $LASTEXITCODE
+                    $ErrorActionPreference = 'Stop'
+                    if ($code -eq 0) { $ready = $true; break }
+                    Start-Sleep -Seconds 5
+                }
+                if (-not $ready) { throw "SSH unavailable on $vm after resize" }
+            }
+            vagrant upload (Join-Path $testDir 'expand-system-disk.sh') /home/vagrant/expand-system-disk.sh "node$i"
+            if ($LASTEXITCODE) { throw "Disk helper upload failed on $vm" }
+            vagrant ssh "node$i" -c 'sudo apt-get install -y cloud-guest-utils lvm2 && sudo bash /home/vagrant/expand-system-disk.sh'
+            if ($LASTEXITCODE) { throw "Filesystem expansion failed on $vm" }
+        }
         Set-LabStaticIp "tkube-node$i" "node$i" "192.168.50.$($i * 10)"
+        if ($LonghornDiskGiB -gt 0) {
+            $vm = "tkube-node$i"
+            $machine = "node$i"
+            $drives = @(Get-VMHardDiskDrive -VMName $vm -ErrorAction Stop)
+            if ($drives.Count -ne 1 -or -not (Get-VMScsiController -VMName $vm)) {
+                throw "Expected one system disk and a SCSI controller on $vm"
+            }
+            $disk = Join-Path (Split-Path -Parent $drives[0].Path) "$vm-longhorn.vhdx"
+            if (Test-Path -LiteralPath $disk) { throw "Disk already exists: $disk" }
+            vagrant upload (Join-Path $testDir 'longhorn-disk.sh') /home/vagrant/longhorn-disk.sh $machine
+            if ($LASTEXITCODE) { throw "Could not upload disk helper to $vm" }
+            vagrant ssh $machine -c 'sudo bash /home/vagrant/longhorn-disk.sh before'
+            if ($LASTEXITCODE) { throw "Disk preflight failed on $vm" }
+            $bytes = [long]$LonghornDiskGiB * 1GB
+            New-VHD -Path $disk -SizeBytes $bytes -Dynamic -ErrorAction Stop | Out-Null
+            Add-VMHardDiskDrive -VMName $vm -ControllerType SCSI -Path $disk -ErrorAction Stop
+            vagrant ssh $machine -c "sudo bash /home/vagrant/longhorn-disk.sh mount $bytes"
+            if ($LASTEXITCODE) { throw "Check $disk on $vm before continuing" }
+        }
     }
 
     Write-Host ''

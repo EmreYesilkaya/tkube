@@ -159,6 +159,9 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 		kube124Ver, _ := version.NewVersion("1.24")
 		for _, node := range nodes.Nodes {
 			util.StartSpinner(fmt.Sprintf("Loading images on \"%s\"", node.Hostname))
+			if cfg.DeploymentCfg.Harbor.Enabled {
+				os.RunCommandOn(fmt.Sprintf("set -e; test -s %s/harbor/images.list; while IFS= read -r name; do test -f \"%s/harbor/images/$name\"; sudo ctr -n=k8s.io images import \"%s/harbor/images/$name\"; done < %s/harbor/images.list", constant.IsoMountDir, constant.IsoMountDir, constant.IsoMountDir, constant.IsoMountDir), node.IP, true)
+			}
 			if kubeSemVer.GreaterThanOrEqual(kube124Ver) {
 				os.RunCommandOn(fmt.Sprintf("ls -1 %s/kubernetes/images/*.tar | "+
 					"xargs --no-run-if-empty -L 1 sudo ctr -n=k8s.io images import", constant.IsoMountDir),
@@ -197,7 +200,7 @@ func Install(nodes model.KubeNodes, masterRecovery bool) {
 			util.StopSpinner("", logsymbols.Success)
 		}
 	}
-	initKubernetes(nodes, masterRecovery)
+	initKubernetes(nodes, masterRecovery, false)
 	installLonghorn(nodes)
 	installMetrics(nodes)
 }
@@ -690,8 +693,15 @@ func removeKubePackagesIfNecessary(nodes model.KubeNodes) map[string]bool {
 		if isKubeadmInstalled {
 			util.StartSpinner(fmt.Sprintf("Resetting kubernetes on \"%s\"", kubeNode.Hostname))
 			os.RunCommandOn("sudo systemctl stop kubelet || true", kubeNode.IP, true)
-			os.RunCommandOn("sudo systemctl stop containerd || true", kubeNode.IP, true)
+			// kubeadm needs the running CRI to remove the previous pod sandboxes.
+			os.RunCommandOn("if systemctl cat containerd.service >/dev/null 2>&1; then sudo systemctl start containerd; fi", kubeNode.IP, true)
 			os.RunCommandOn("sudo kubeadm reset -f", kubeNode.IP, true)
+			if kubeNode.KubeType == "master" {
+				listener := os.RunCommandOn("sudo ss -H -lntp 'sport = :6443'", kubeNode.IP, true)
+				if strings.TrimSpace(listener) != "" {
+					os.Exit(fmt.Sprintf("Port 6443 is still in use on %s after kubeadm reset: %s", kubeNode.Hostname, listener), 1)
+				}
+			}
 			util.StopSpinner("", logsymbols.Success)
 		}
 		os.RunCommandOn("sudo rm -rf /etc/kubernetes", kubeNode.IP, true)
@@ -1128,11 +1138,37 @@ func installLonghorn(nodes model.KubeNodes) {
 		"--create-namespace%s%s", chartRef, versionArg, helmArgs), firstMasterNode.IP, false)
 	util.StopSpinner("", logsymbols.Success)
 	kube.WaitUntilPodsRunning([]string{"longhorn-system"})
+	waitForStorage(firstMasterNode.IP)
+	printLonghornUI(firstMasterNode.IP)
+}
+
+func CheckLonghornUI() {
+	lh, harbor := cfg.DeploymentCfg.Longhorn, cfg.DeploymentCfg.Harbor
+	if !lh.Enabled || lh.NodePort == 0 {
+		return
+	}
+	if lh.NodePort < 30000 || lh.NodePort > 32767 {
+		os.Exit("longhorn.nodePort must be between 30000 and 32767", 1)
+	}
+	if harbor.Enabled && lh.NodePort == harbor.NodePort {
+		os.Exit("longhorn.nodePort and harbor.nodePort must differ", 1)
+	}
+}
+
+func printLonghornUI(ip net.IP) {
+	if port := cfg.DeploymentCfg.Longhorn.NodePort; port != 0 {
+		fmt.Printf("Longhorn UI: http://%s/\nNodePort: %d/TCP\n", net.JoinHostPort(ip.String(), fmt.Sprint(port)), port)
+	} else {
+		fmt.Println("Longhorn UI: http://longhorn-frontend.longhorn-system.svc/ (cluster only)")
+	}
 }
 
 func getLonghornHelmArgs(ip net.IP) string {
 	lh := cfg.DeploymentCfg.Longhorn
-	args := ""
+	args := " --set service.ui.type=ClusterIP --set service.ui.nodePort=null"
+	if lh.NodePort != 0 {
+		args = fmt.Sprintf(" --set service.ui.type=NodePort --set service.ui.nodePort=%d", lh.NodePort)
+	}
 	if lh.DefaultDataPath != "" {
 		args += fmt.Sprintf(" --set defaultSettings.defaultDataPath=%s", lh.DefaultDataPath)
 	}
@@ -1280,7 +1316,7 @@ func installKeepAliveD(nodes model.KubeNodes) {
 	}
 }
 
-func initKubernetes(nodes model.KubeNodes, masterRecovery bool) {
+func initKubernetes(nodes model.KubeNodes, masterRecovery, resume bool) {
 	var firstMasterNode *model.KubeNode
 	var certKey string
 	if masterRecovery {
@@ -1292,7 +1328,12 @@ func initKubernetes(nodes model.KubeNodes, masterRecovery bool) {
 		}
 		certKey = kube.UploadCerts(KubeVersion, mainMasterIP)
 	}
-	if nodes.IncludeMaster() && !masterRecovery {
+	if resume {
+		firstMasterNode = &cfg.DeploymentCfg.GetMasterKubeNodes()[0]
+		if nodes.IncludeMaster() {
+			certKey = kube.UploadCerts(KubeVersion, firstMasterNode.IP)
+		}
+	} else if nodes.IncludeMaster() && !masterRecovery {
 		firstMasterNode = &nodes.GetMasterKubeNodes()[0]
 		util.StartSpinner(fmt.Sprintf("Initializing kubernetes on \"%s\"", firstMasterNode.Hostname))
 		certKey = kube.CreateCertKey(KubeVersion, firstMasterNode.IP)
@@ -1309,39 +1350,50 @@ func initKubernetes(nodes model.KubeNodes, masterRecovery bool) {
 		os.RunCommandOn("sudo sysctl --system", firstMasterNode.IP, true)
 		os.RunCommandOn(fmt.Sprintf("sudo kubeadm init --config %s/kubeadm-config.yaml --upload-certs",
 			path.GetTKubeCfgDir()), firstMasterNode.IP, false)
-		os.RunCommandOn("mkdir -p $HOME/.kube", firstMasterNode.IP, true)
-		os.RunCommandOn("sudo cp /etc/kubernetes/admin.conf $HOME/.kube/config", firstMasterNode.IP, true)
-		os.RunCommandOn("sudo chown $(id -u):$(id -g) $HOME/.kube/config", firstMasterNode.IP, true)
-		os.RunCommandOn("sudo mkdir -p /root/.kube", firstMasterNode.IP, true)
-		os.RunCommandOn("sudo cp /etc/kubernetes/admin.conf /root/.kube/config", firstMasterNode.IP, true)
-		os.RunCommandOn("sudo chown $(id -u):$(id -g) /root/.kube/config", firstMasterNode.IP, true)
+	}
+	if resume || (nodes.IncludeMaster() && !masterRecovery) {
+		if !resume {
+			os.RunCommandOn("mkdir -p $HOME/.kube", firstMasterNode.IP, true)
+			os.RunCommandOn("sudo cp /etc/kubernetes/admin.conf $HOME/.kube/config", firstMasterNode.IP, true)
+			os.RunCommandOn("sudo chown $(id -u):$(id -g) $HOME/.kube/config", firstMasterNode.IP, true)
+			os.RunCommandOn("sudo mkdir -p /root/.kube", firstMasterNode.IP, true)
+			os.RunCommandOn("sudo cp /etc/kubernetes/admin.conf /root/.kube/config", firstMasterNode.IP, true)
+			os.RunCommandOn("sudo chown root:root /root/.kube/config && sudo chmod 600 /root/.kube/config", firstMasterNode.IP, true)
+		}
 		fmt.Println("Waiting for the Kubernetes API endpoint to become ready")
 		os.RunCommandOn(`for i in $(seq 1 60); do kubectl --request-timeout=3s get --raw=/readyz >/dev/null 2>&1 && exit 0; sleep 2; done; echo "Kubernetes API endpoint did not become ready within the retry limit" >&2; exit 1`, firstMasterNode.IP, false)
-		util.StartSpinner(fmt.Sprintf("Applying calico config \"%s\" with version", getCalicoVersion()))
-		os.RunCommandOn(fmt.Sprintf("mkdir -p %s", path.GetTKubeTmpDir(firstMasterNode.IP)), firstMasterNode.IP, true)
-		var calicoUrl string
-		if IsoPath != "" {
-			calicoUrl = fmt.Sprintf("%s/calico/calico-%s.yaml", constant.IsoMountDir, CalicoVersion)
+		if !resume || !calicoInstalled(firstMasterNode.IP) {
+			applyCalico(firstMasterNode)
 		}
-		if strings.HasPrefix(calicoUrl, "/") { // check local file
-			os.RunCommandOn(fmt.Sprintf("mkdir -p %s && sudo cp %s %s/calico.yaml",
-				path.GetTKubeTmpDir(firstMasterNode.IP), calicoUrl,
-				path.GetTKubeTmpDir(firstMasterNode.IP)), firstMasterNode.IP, true)
-		} else {
-			os.RunCommandOn(fmt.Sprintf("rm -f %s/calico.yaml && wget -nc -qO %s/calico.yaml %s --no-check-certificate",
-				path.GetTKubeTmpDir(firstMasterNode.IP), path.GetTKubeTmpDir(firstMasterNode.IP),
-				cfg.DeploymentCfg.GetCalicoExactUrl(getCalicoVersion())), firstMasterNode.IP, true)
-		}
-		if cfg.DeploymentCfg.Kubernetes.ImageRegistry != constant.DefaultKubeImageRegistry {
-			os.RunCommandOn(fmt.Sprintf("sed -i 's/docker.io/%s/' %s/calico.yaml",
-				cfg.DeploymentCfg.Kubernetes.ImageRegistry, path.GetTKubeTmpDir(firstMasterNode.IP)),
-				firstMasterNode.IP, true)
-		}
-		os.RunCommandOn(fmt.Sprintf("kubectl apply -f %s/calico.yaml", path.GetTKubeTmpDir(firstMasterNode.IP)),
-			firstMasterNode.IP, true)
-		util.StopSpinner("", logsymbols.Success)
 	}
+	joinKubeNodes(nodes, firstMasterNode, certKey, masterRecovery, resume)
+}
 
+func applyCalico(firstMasterNode *model.KubeNode) {
+	os.RunCommandOn(fmt.Sprintf("mkdir -p %s", path.GetTKubeTmpDir(firstMasterNode.IP)), firstMasterNode.IP, true)
+	var calicoUrl string
+	if IsoPath != "" {
+		calicoUrl = fmt.Sprintf("%s/calico/calico-%s.yaml", constant.IsoMountDir, CalicoVersion)
+	}
+	if strings.HasPrefix(calicoUrl, "/") { // check local file
+		os.RunCommandOn(fmt.Sprintf("mkdir -p %s && sudo cp %s %s/calico.yaml",
+			path.GetTKubeTmpDir(firstMasterNode.IP), calicoUrl,
+			path.GetTKubeTmpDir(firstMasterNode.IP)), firstMasterNode.IP, true)
+	} else {
+		os.RunCommandOn(fmt.Sprintf("rm -f %s/calico.yaml && wget -nc -qO %s/calico.yaml %s --no-check-certificate",
+			path.GetTKubeTmpDir(firstMasterNode.IP), path.GetTKubeTmpDir(firstMasterNode.IP),
+			cfg.DeploymentCfg.GetCalicoExactUrl(getCalicoVersion())), firstMasterNode.IP, true)
+	}
+	if cfg.DeploymentCfg.Kubernetes.ImageRegistry != constant.DefaultKubeImageRegistry {
+		os.RunCommandOn(fmt.Sprintf("sed -i 's/docker.io/%s/' %s/calico.yaml",
+			cfg.DeploymentCfg.Kubernetes.ImageRegistry, path.GetTKubeTmpDir(firstMasterNode.IP)),
+			firstMasterNode.IP, true)
+	}
+	os.RunCommandOn(fmt.Sprintf("kubectl apply -f %s/calico.yaml", path.GetTKubeTmpDir(firstMasterNode.IP)),
+		firstMasterNode.IP, true)
+}
+
+func joinKubeNodes(nodes model.KubeNodes, firstMasterNode *model.KubeNode, certKey string, masterRecovery, resume bool) {
 	if firstMasterNode == nil {
 		firstMasterNode = &cfg.DeploymentCfg.GetMasterKubeNodes()[0]
 	}
@@ -1361,7 +1413,7 @@ func initKubernetes(nodes model.KubeNodes, masterRecovery bool) {
 		kube.WaitUntilPodsRunningWithName(kubeSystemPodNames(firstMasterNode.Hostname), "kube-system")
 	}
 	joinAsMasterCmd := ""
-	if len(nodes.GetMasterKubeNodes()) > 1 || masterRecovery {
+	if len(nodes.GetMasterKubeNodes()) > 1 || masterRecovery || (resume && nodes.IncludeMaster()) {
 		if certKey == "" {
 			certKey = os.RunCommandOn(
 				fmt.Sprintf("cat %s/kubeadm-config.yaml | grep certificateKey | awk -F ':' '{print $2}' | xargs",
@@ -1410,6 +1462,10 @@ func initKubernetes(nodes model.KubeNodes, masterRecovery bool) {
 			firstMasterNode.IP, false)
 		os.RunCommandOn("kubectl taint nodes --all node-role.kubernetes.io/control-plane- || true",
 			firstMasterNode.IP, false)
+	}
+	if resume && len(nodes.Nodes) == 0 {
+		kube.WaitUntilPodsRunning([]string{"kube-system"})
+		return
 	}
 	time.Sleep(10 * time.Second)
 	for _, node := range nodes.Nodes {

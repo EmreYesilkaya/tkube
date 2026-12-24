@@ -569,7 +569,7 @@ func TransferFile(srcPath, dstPath string, from, to net.IP) (err error) {
 		}
 		toNode := conn.Nodes[to.String()]
 		if strings.Contains(dstPath, "$HOME") {
-			dstPath = strings.ReplaceAll(dstPath, "$HOME", getHomePath(fromNode.SSHUser))
+			dstPath = strings.ReplaceAll(dstPath, "$HOME", getHomePath(toNode.SSHUser))
 		}
 		RunCommandOn(fmt.Sprintf("mkdir -p %s", folder), to, true)
 		cmd := ""

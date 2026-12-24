@@ -153,88 +153,81 @@ func SetEnv(name, namespace, env string) {
 	os.RunCommand(fmt.Sprintf("kubectl set env %s -n %s '%s'", name, namespace, env), true)
 }
 
+// A completed Job is not a stalled pod. Missing named pods still count as pending.
+func pendingPods(output string, namespaces, names []string) []string {
+	var pending []string
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		ns, name := f[0], f[1]
+		if len(namespaces) > 0 && !slices.Contains(namespaces, ns) || len(namespaces) == 0 && ns == "kube-system" {
+			continue
+		}
+		if len(names) > 0 && !slices.Contains(names, name) {
+			continue
+		}
+		seen[name] = true
+		ready, total, ok := strings.Cut(f[2], "/")
+		if f[3] == "Completed" || (ok && ready == total && total != "0" && f[3] == "Running") {
+			continue
+		}
+		pending = append(pending, fmt.Sprintf("%s/%s %s %s", ns, name, f[2], f[3]))
+	}
+	for _, name := range names {
+		if !seen[name] {
+			pending = append(pending, name+" missing")
+		}
+	}
+	if len(seen) == 0 && len(names) == 0 && len(namespaces) > 0 {
+		pending = append(pending, "no pods found in "+strings.Join(namespaces, ", "))
+	}
+	return pending
+}
+
 func WaitUntilPodsRunning(namespaces []string) {
-	notReadyCount := notReadyPodCount(namespaces)
-	msg := ""
-	if len(namespaces) > 0 {
-		msg = fmt.Sprintf("Installation continues for %s pods at namespace(s): \"%s\"",
-			"%d", strings.Join(namespaces, ", "))
-	} else {
-		msg = "Installation continues for %d pods"
-	}
-	util.StartSpinner(fmt.Sprintf(msg, notReadyCount))
-	for notReadyCount != 0 {
-		time.Sleep(util.WaitSleep)
-		notReadyCount = notReadyPodCount(namespaces)
-		util.UpdateSpinner(fmt.Sprintf(msg, notReadyCount))
-	}
-	util.StopSpinner(fmt.Sprintf("All pods running at namespace(s): %s", strings.Join(namespaces, ", ")),
-		logsymbols.Success)
+	waitForPods(namespaces, nil)
 }
 
 func WaitUntilPodsRunningWithName(podNames []string, namespace string) {
-	notRunning := podNames
-	util.StartSpinner(fmt.Sprintf("Waiting %s pods to be ready", strings.Join(notRunning, ", ")))
-	for len(notRunning) > 0 {
-		notRunning = make([]string, 0)
-		for _, pod := range podNames {
-			line := os.RunCommand(fmt.Sprintf("kubectl get pod --ignore-not-found --no-headers -n %s %s",
-				namespace, pod), true)
-			if line == "" {
-				notRunning = append(notRunning, pod)
-			}
-			s1 := strings.Fields(line)
-			if len(s1) < 3 {
-				continue
-			}
-			ready := s1[1]
-			s2 := strings.Split(ready, "/")
-			if len(s2) != 2 {
-				continue
-			}
-			runningContainer, _ := strconv.Atoi(s2[0])
-			totalContainer, _ := strconv.Atoi(s2[1])
-			if runningContainer != totalContainer {
-				notRunning = append(notRunning)
-			}
-		}
-		if len(notRunning) > 0 {
-			util.UpdateSpinner(fmt.Sprintf("Waiting %s pods to be ready", strings.Join(notRunning, ", ")))
-			time.Sleep(10 * time.Second)
-		}
-	}
-	util.StopSpinner(fmt.Sprintf("%s pods running", strings.Join(podNames, ", ")), logsymbols.Success)
+	waitForPods([]string{namespace}, podNames)
 }
 
-func notReadyPodCount(namespaces []string) int {
-	namespacesCmd := ""
-	if len(namespaces) > 0 {
-		namespacesCmd = fmt.Sprintf(" | grep -E '%s'", strings.Join(namespaces, "|"))
-	} else {
-		namespacesCmd = " | grep -v kube-system"
+func podWaitTimeout(namespaces []string) time.Duration {
+	if slices.Contains(namespaces, "longhorn-system") {
+		return 15 * time.Minute
 	}
-	notReadyCount := 0
-	output, err := os.RunCommandReturnError(fmt.Sprintf("kubectl get pods --no-headers -A%s", namespacesCmd), true)
-	if err != nil {
-		return -1
+	return 5 * time.Minute
+}
+
+func waitForPods(namespaces, names []string) {
+	timeout := podWaitTimeout(namespaces)
+	deadline := time.Now().Add(timeout)
+	util.StartSpinner("Checking pod readiness")
+	for {
+		output, err := os.RunCommandReturnError("kubectl --request-timeout=10s get pods -A --no-headers", true)
+		pending := pendingPods(output, namespaces, names)
+		if err != nil {
+			pending = []string{fmt.Sprintf("kubectl: %v", err)}
+		}
+		if len(pending) == 0 {
+			util.StopSpinner("Pods ready: "+strings.Join(namespaces, ", "), logsymbols.Success)
+			return
+		}
+		if time.Now().After(deadline) {
+			util.StopSpinner(fmt.Sprintf("Timed out after %d minutes: %s", timeout/time.Minute, strings.Join(pending, ", ")), logsymbols.Error)
+			for _, ns := range namespaces {
+				events, _ := os.RunCommandReturnError(fmt.Sprintf("kubectl --request-timeout=10s get events -n %s --field-selector type=Warning --sort-by=.lastTimestamp | tail -5", ns), true)
+				fmt.Println(events)
+			}
+			os.Exit("Check pod events and retry install after correcting the issue.", 1)
+			return
+		}
+		util.UpdateSpinner(fmt.Sprintf("Waiting for %d: %s", len(pending), pending[0]))
+		time.Sleep(5 * time.Second)
 	}
-	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
-		s1 := strings.Fields(line)
-		if len(s1) < 3 {
-			continue
-		}
-		ready := s1[2]
-		s2 := strings.Split(ready, "/")
-		if len(s2) != 2 {
-			continue
-		}
-		runningContainer, _ := strconv.Atoi(s2[0])
-		totalContainer, _ := strconv.Atoi(s2[1])
-		if runningContainer != totalContainer {
-			notReadyCount++
-		}
-	}
-	return notReadyCount
 }
 
 func WaitUntilAllPodsDeleted(namespaces []string) {

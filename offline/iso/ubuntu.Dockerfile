@@ -26,8 +26,9 @@ RUN yq eval "${SECONDARY_PKGS}" packages.yaml | xargs apt install -y --no-instal
 ARG DOCKER_VERSION=20.10.24
 ARG DOCKER_REPO_KEY="https://download.docker.com/linux/ubuntu/gpg"
 ARG DOCKER_REPO_ADDRESS="https://download.docker.com/linux/ubuntu $OS_RELEASE stable"
-RUN curl -fsSL $DOCKER_REPO_KEY | apt-key add -qq - \
-    && echo "deb [arch=$TARGET_ARCH] $DOCKER_REPO_ADDRESS" > /etc/apt/sources.list.d/docker.list \
+RUN mkdir -p /etc/apt/keyrings \
+    && curl -fsSL "$DOCKER_REPO_KEY" | gpg --dearmor -o /etc/apt/keyrings/docker.gpg \
+    && echo "deb [arch=$TARGET_ARCH signed-by=/etc/apt/keyrings/docker.gpg] $DOCKER_REPO_ADDRESS" > /etc/apt/sources.list.d/docker.list \
     && apt update -qq \
     && DOCKER_EXACT_VERSION=$(apt list -a docker-ce 2>/dev/null | cut -d '[' -f1 | grep ${DOCKER_VERSION} | head -1 | xargs | cut -d ' ' -f2) \
     && if [ -z "$DOCKER_EXACT_VERSION" ]; then echo "Docker not found with version $DOCKER_VERSION"; exit 1; fi \
@@ -84,11 +85,8 @@ ARG HELM_URL="https://get.helm.sh/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar
 RUN mkdir -p ${DIR}/helm \
     && wget -nc -q -P ${DIR}/helm $HELM_URL
 
-ARG HELM_HOME=${DIR}/helm
-ENV HELM_CACHE_HOME=$HELM_HOME/.cache
-ENV HELM_CONFIG_HOME=$HELM_HOME/.config
-ENV HELM_DATA_HOME=$HELM_HOME/.local/share
-ENV HELM_PLUGINS=$HELM_HOME/plugins
+# Use Helm's default absolute paths during init, just as on online nodes.
+# A relative HELM_PLUGINS changes meaning when an installer switches directory.
 
 ARG HELMFILE_VERSION=0.160.0
 ARG HELMFILE_URL="https://github.com/helmfile/helmfile/releases/download/v${HELMFILE_VERSION}/helmfile_${HELMFILE_VERSION}_linux_${TARGET_ARCH}.tar.gz"
@@ -103,11 +101,13 @@ RUN tar -xzvf ${DIR}/helm/helm-v${HELM_VERSION}-linux-${TARGET_ARCH}.tar.gz && \
     mv linux-${TARGET_ARCH}/helmfile /usr/bin && \
     rm -rf linux-${TARGET_ARCH} && \
     helmfile init --force && \
+    helm plugin list && \
     mkdir -p ${DIR}/helm/plugins && \
     plugin_dir="$(readlink -f "$(helm env HELM_PLUGINS)")" && \
     dest="$(readlink -f ${DIR}/helm/plugins)" && \
     if [ "$plugin_dir" != "$dest" ]; then cp -a "$plugin_dir/." "$dest/"; fi && \
-    test -n "$(ls -A "$dest")"
+    test -n "$(ls -A "$dest")" && \
+    HELM_PLUGINS="$dest" helm plugin list
 
 # empty LONGHORN_VERSION skips Longhorn
 ARG LONGHORN_VERSION=
@@ -124,6 +124,23 @@ RUN if [ -n "$LONGHORN_VERSION" ]; then \
            name=$(echo "$full" | sed 's/[:\/]/_/g'); \
            skopeo copy docker://$full docker-archive:${DIR}/longhorn/images/${name}.tar:$full || exit 1; \
          done < longhorn-images.txt; \
+    fi
+
+# Bundle the Harbor chart and every image rendered with the TKube values.
+ARG HARBOR_CHART_VERSION=1.19.4
+RUN if [ -n "$HARBOR_CHART_VERSION" ]; then \
+      mkdir -p ${DIR}/harbor/images \
+      && helm pull harbor --repo https://helm.goharbor.io --version "$HARBOR_CHART_VERSION" --destination ${DIR}/harbor \
+      && helm template harbor "${DIR}/harbor/harbor-${HARBOR_CHART_VERSION}.tgz" --set expose.type=nodePort,expose.tls.enabled=false,trivy.enabled=false > /tmp/harbor-manifests.yaml \
+      && awk '/^[[:space:]]*image:[[:space:]]/ {gsub(/["\047]/,"",$2); print $2}' /tmp/harbor-manifests.yaml | sort -u > /tmp/harbor-images.txt \
+      && test -s /tmp/harbor-images.txt \
+      && : > ${DIR}/harbor/images.list \
+      && while read -r img; do \
+           case "${img%%/*}" in *.*|*:*|localhost) full="$img" ;; *) full="docker.io/$img" ;; esac; \
+           name=$(echo "$full" | sed 's/[:\/]/_/g'); \
+           skopeo copy "docker://$full" "docker-archive:${DIR}/harbor/images/${name}.tar:$full" || exit 1; \
+           echo "${name}.tar" >> ${DIR}/harbor/images.list; \
+         done < /tmp/harbor-images.txt; \
     fi
 
 # crictl follows the kube minor (.0). nerdctl 2.1.3 matches DefaultNerdctlVersion.
